@@ -109,7 +109,7 @@ struct DaytimeEventView: View {
                 FlexibleChipWrap(options: TagCatalog.daytime, selection: $selectedTags)
             }
             Section {
-                ScalePicker(title: "Intensity", lowLabel: "Mild", highLabel: "Strong", value: $intensity)
+                ScalePicker(title: "Intensity", lowLabel: "Weak", highLabel: "Strong", value: $intensity)
             }
             Section {
                 OptionalNoteField(title: "Context", text: $contextText)

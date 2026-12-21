@@ -13,6 +13,7 @@ struct MorningCheckInView: View {
     @State private var wakeTime = Date()
     @State private var hasBedtime = false
     @State private var hasWakeTime = false
+    @State private var didSeedBedtime = false
     @State private var awakeningChoice: Int? = nil
     @State private var exactAwakenings = 4
     @State private var useExactAwakenings = false
@@ -28,11 +29,11 @@ struct MorningCheckInView: View {
     var body: some View {
         Form {
             Section("Sleep times") {
-                Toggle("Bedtime known", isOn: $hasBedtime)
+                Toggle("Bedtime known", isOn: bedtimeKnownBinding)
                 if hasBedtime {
                     DatePicker("Bedtime", selection: $bedtime)
                 }
-                Toggle("Wake-up known", isOn: $hasWakeTime)
+                Toggle("Wake-up known", isOn: wakeKnownBinding)
                 if hasWakeTime {
                     DatePicker("Final wake-up", selection: $wakeTime)
                 }
@@ -85,6 +86,31 @@ struct MorningCheckInView: View {
         .onAppear(perform: load)
     }
 
+    private var bedtimeKnownBinding: Binding<Bool> {
+        Binding(
+            get: { hasBedtime },
+            set: { newValue in
+                if newValue && !hasBedtime && !didSeedBedtime {
+                    bedtime = defaultBedtimeSuggestion()
+                    didSeedBedtime = true
+                }
+                hasBedtime = newValue
+            }
+        )
+    }
+
+    private var wakeKnownBinding: Binding<Bool> {
+        Binding(
+            get: { hasWakeTime },
+            set: { newValue in
+                if newValue && !hasWakeTime {
+                    wakeTime = Date()
+                }
+                hasWakeTime = newValue
+            }
+        )
+    }
+
     private var nightAwakeningCount: Int {
         let today = TimeFormatting.localDateString(for: Date())
         return nightEvents.filter { $0.localDate == today }.count
@@ -116,10 +142,12 @@ struct MorningCheckInView: View {
     private func load() {
         guard !loaded else { return }
         loaded = true
+
         if let existingID, let existing = checkIns.first(where: { $0.id == existingID }) {
             if let bedtimeValue = existing.bedtime {
                 bedtime = bedtimeValue
                 hasBedtime = true
+                didSeedBedtime = true
             }
             if let wake = existing.wakeTime {
                 wakeTime = wake
@@ -144,17 +172,27 @@ struct MorningCheckInView: View {
             return
         }
 
-        hasWakeTime = true
-        wakeTime = Date()
-        if let evening = checkIns.first(where: { $0.kind == .evening }) {
-            if let suggested = evening.suggestedBedtime ?? evening.occurredAt as Date? {
-                bedtime = suggested
-                hasBedtime = true
-            }
+        // New morning check-in: keep bedtime and wake-up unknown unless evening suggested a bedtime.
+        hasBedtime = false
+        hasWakeTime = false
+        didSeedBedtime = false
+        if let evening = checkIns.first(where: { $0.kind == .evening }),
+           let suggested = evening.suggestedBedtime {
+            bedtime = suggested
+            hasBedtime = true
+            didSeedBedtime = true
         }
         if nightAwakeningCount > 0 {
             awakeningChoice = min(nightAwakeningCount, 3)
         }
+    }
+
+    /// Used only when the person turns Bedtime known on without an evening prefill.
+    private func defaultBedtimeSuggestion() -> Date {
+        let calendar = TimeFormatting.calendar()
+        let startOfToday = calendar.startOfDay(for: Date())
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday
+        return calendar.date(bySettingHour: 22, minute: 0, second: 0, of: yesterday) ?? yesterday
     }
 
     private func save() {

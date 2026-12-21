@@ -73,13 +73,16 @@ struct ScalePicker: View {
                     .accessibilityLabel("\(title) \(score)")
                 }
             }
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Text(lowLabel)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(highLabel)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             Button("Skip") { value = nil }
                 .font(.subheadline)
         }
