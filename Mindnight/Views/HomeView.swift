@@ -196,3 +196,10 @@ enum Route: Hashable {
     case daytime(UUID?)
     case night(UUID)
 }
+
+#Preview {
+    HomeView()
+        .environmentObject(AppSettings())
+        .environmentObject(HealthKitService.shared)
+        .modelContainer(Persistence.previewContainer())
+}

@@ -26,6 +26,16 @@ enum Persistence {
         }
     }
 
+    static func previewContainer() -> ModelContainer {
+        let schema = Schema(modelTypes)
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        do {
+            return try ModelContainer(for: schema, configurations: [configuration])
+        } catch {
+            fatalError("Could not open the Mindnight preview store.")
+        }
+    }
+
     static func storeDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory

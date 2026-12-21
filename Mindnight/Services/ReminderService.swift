@@ -13,6 +13,7 @@ enum ReminderService {
         }
     }
 
+    @MainActor
     static func reschedule(using settings: AppSettings) async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [morningID, eveningID])
