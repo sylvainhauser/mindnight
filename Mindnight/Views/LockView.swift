@@ -20,7 +20,9 @@ struct LockView: View {
                     .padding(.horizontal)
             }
             Button("Unlock") {
-                Task { await lock.unlock() }
+                Task { @MainActor in
+                    await lock.unlock()
+                }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)

@@ -41,14 +41,16 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 Stepper("Import history: \(settings.importHistoryDays) days", value: $settings.importHistoryDays, in: 7...90)
                 Button("Allow workouts and steps") {
-                    Task { await requestSampleAccess() }
+                    Task { @MainActor in
+                        await requestSampleAccess()
+                    }
                 }
                 Button("Choose medications to share") {
                     settings.healthAccessRequested = true
                     NotificationCenter.default.post(name: .mindnightRequestMedicationAccess, object: nil)
                 }
                 Button("Import now") {
-                    Task {
+                    Task { @MainActor in
                         await health.importRecent(into: modelContext, days: settings.importHistoryDays)
                         statusMessage = health.lastImportMessage
                     }
