@@ -1,0 +1,82 @@
+import SwiftUI
+import SwiftData
+import HealthKit
+import HealthKitUI
+
+@main
+struct MindnightApp: App {
+    private let container = Persistence.makeContainer()
+    @StateObject private var settings = AppSettings.shared
+    @StateObject private var lock = LockController()
+    @StateObject private var health = HealthKitService.shared
+
+    var body: some Scene {
+        WindowGroup {
+            RootView(container: container)
+                .environmentObject(settings)
+                .environmentObject(lock)
+                .environmentObject(health)
+        }
+        .modelContainer(container)
+    }
+}
+
+extension Notification.Name {
+    static let mindnightRequestMedicationAccess = Notification.Name("mindnightRequestMedicationAccess")
+}
+
+struct RootView: View {
+    var container: ModelContainer
+
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var lock: LockController
+    @EnvironmentObject private var health: HealthKitService
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var medicationAuthTrigger = false
+
+    var body: some View {
+        ZStack {
+            HomeView()
+            if settings.lockEnabled && lock.isLocked {
+                LockView(lock: lock)
+                    .background(Color(.systemBackground))
+            } else if scenePhase != .active {
+                PrivacyCover()
+            }
+        }
+        .healthDataAccessRequest(
+            store: health.store,
+            objectType: .userAnnotatedMedicationType(),
+            trigger: medicationAuthTrigger
+        ) { _ in
+            Task { @MainActor in
+                await health.importRecent(
+                    into: container.mainContext,
+                    days: settings.importHistoryDays
+                )
+            }
+        }
+        .onAppear {
+            lock.lockIfNeeded(enabled: settings.lockEnabled)
+            Task {
+                await ReminderService.reschedule(using: settings)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background, settings.lockEnabled {
+                lock.isLocked = true
+            }
+            if phase == .active, settings.healthAccessRequested {
+                Task {
+                    await health.importRecent(
+                        into: container.mainContext,
+                        days: settings.importHistoryDays
+                    )
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mindnightRequestMedicationAccess)) { _ in
+            medicationAuthTrigger.toggle()
+        }
+    }
+}

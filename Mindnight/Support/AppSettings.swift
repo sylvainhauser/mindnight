@@ -1,0 +1,110 @@
+import Foundation
+import Combine
+
+@MainActor
+final class AppSettings: ObservableObject {
+    static let shared = AppSettings()
+
+    private let defaults: UserDefaults
+
+    @Published var morningReminderHour: Int {
+        didSet { defaults.set(morningReminderHour, forKey: Keys.morningHour) }
+    }
+    @Published var morningReminderMinute: Int {
+        didSet { defaults.set(morningReminderMinute, forKey: Keys.morningMinute) }
+    }
+    @Published var eveningReminderHour: Int {
+        didSet { defaults.set(eveningReminderHour, forKey: Keys.eveningHour) }
+    }
+    @Published var eveningReminderMinute: Int {
+        didSet { defaults.set(eveningReminderMinute, forKey: Keys.eveningMinute) }
+    }
+    @Published var morningReminderEnabled: Bool {
+        didSet { defaults.set(morningReminderEnabled, forKey: Keys.morningEnabled) }
+    }
+    @Published var eveningReminderEnabled: Bool {
+        didSet { defaults.set(eveningReminderEnabled, forKey: Keys.eveningEnabled) }
+    }
+    @Published var showSField: Bool {
+        didSet { defaults.set(showSField, forKey: Keys.showSField) }
+    }
+    @Published var includeSInExport: Bool {
+        didSet { defaults.set(includeSInExport, forKey: Keys.includeSInExport) }
+    }
+    @Published var lockEnabled: Bool {
+        didSet { defaults.set(lockEnabled, forKey: Keys.lockEnabled) }
+    }
+    @Published var importHistoryDays: Int {
+        didSet { defaults.set(importHistoryDays, forKey: Keys.importHistoryDays) }
+    }
+    @Published var lastExportAt: Date? {
+        didSet { defaults.set(lastExportAt, forKey: Keys.lastExportAt) }
+    }
+    @Published var lastFolderExportAt: Date? {
+        didSet { defaults.set(lastFolderExportAt, forKey: Keys.lastFolderExportAt) }
+    }
+    @Published var folderBookmark: Data? {
+        didSet { defaults.set(folderBookmark, forKey: Keys.folderBookmark) }
+    }
+    @Published var healthAccessRequested: Bool {
+        didSet { defaults.set(healthAccessRequested, forKey: Keys.healthAccessRequested) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        morningReminderHour = defaults.object(forKey: Keys.morningHour) as? Int ?? 7
+        morningReminderMinute = defaults.object(forKey: Keys.morningMinute) as? Int ?? 0
+        eveningReminderHour = defaults.object(forKey: Keys.eveningHour) as? Int ?? 22
+        eveningReminderMinute = defaults.object(forKey: Keys.eveningMinute) as? Int ?? 0
+        morningReminderEnabled = defaults.object(forKey: Keys.morningEnabled) as? Bool ?? true
+        eveningReminderEnabled = defaults.object(forKey: Keys.eveningEnabled) as? Bool ?? true
+        showSField = defaults.bool(forKey: Keys.showSField)
+        includeSInExport = defaults.bool(forKey: Keys.includeSInExport)
+        lockEnabled = defaults.object(forKey: Keys.lockEnabled) as? Bool ?? true
+        let storedDays = defaults.object(forKey: Keys.importHistoryDays) as? Int ?? 30
+        importHistoryDays = max(1, storedDays)
+        lastExportAt = defaults.object(forKey: Keys.lastExportAt) as? Date
+        lastFolderExportAt = defaults.object(forKey: Keys.lastFolderExportAt) as? Date
+        folderBookmark = defaults.data(forKey: Keys.folderBookmark)
+        healthAccessRequested = defaults.bool(forKey: Keys.healthAccessRequested)
+    }
+
+    var morningReminderDate: Date {
+        get { date(hour: morningReminderHour, minute: morningReminderMinute) }
+        set {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+            morningReminderHour = parts.hour ?? 7
+            morningReminderMinute = parts.minute ?? 0
+        }
+    }
+
+    var eveningReminderDate: Date {
+        get { date(hour: eveningReminderHour, minute: eveningReminderMinute) }
+        set {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+            eveningReminderHour = parts.hour ?? 22
+            eveningReminderMinute = parts.minute ?? 0
+        }
+    }
+
+    private func date(hour: Int, minute: Int) -> Date {
+        Calendar.current.date(from: DateComponents(hour: hour, minute: minute)) ?? Date()
+    }
+
+    private enum Keys {
+        static let morningHour = "morningReminderHour"
+        static let morningMinute = "morningReminderMinute"
+        static let eveningHour = "eveningReminderHour"
+        static let eveningMinute = "eveningReminderMinute"
+        static let morningEnabled = "morningReminderEnabled"
+        static let eveningEnabled = "eveningReminderEnabled"
+        static let showSField = "showSField"
+        static let includeSInExport = "includeSInExport"
+        static let lockEnabled = "lockEnabled"
+        static let importHistoryDays = "importHistoryDays"
+        static let lastExportAt = "lastExportAt"
+        static let lastFolderExportAt = "lastFolderExportAt"
+        static let folderBookmark = "folderBookmark"
+        static let healthAccessRequested = "healthAccessRequested"
+    }
+}

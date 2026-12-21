@@ -1,0 +1,608 @@
+import Foundation
+import SwiftData
+
+struct ExportOptions {
+    var includeS: Bool
+    var startDate: Date?
+    var endDate: Date?
+    var timeZone: TimeZone
+
+    init(includeS: Bool = false, startDate: Date? = nil, endDate: Date? = nil, timeZone: TimeZone = .current) {
+        self.includeS = includeS
+        self.startDate = startDate
+        self.endDate = endDate
+        self.timeZone = timeZone
+    }
+}
+
+struct ExportPackage {
+    var json: Data
+    var csv: Data
+    var metadata: Data
+}
+
+enum ExportService {
+    static func build(from context: ModelContext, options: ExportOptions) throws -> ExportPackage {
+        let payload = try snapshot(from: context, options: options)
+        let json = try encodeJSONObject(jsonObject(from: payload))
+
+        let csv = csvData(from: payload)
+        let metadata = try encodeJSONObject([
+            "schemaVersion": TimeFormatting.schemaVersion,
+            "exportedAt": TimeFormatting.iso8601WithOffset(for: Date(), timeZone: options.timeZone),
+            "timeZone": options.timeZone.identifier,
+            "includeS": options.includeS,
+            "rangeStart": json(options.startDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
+            "rangeEnd": json(options.endDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
+            "files": ["health_log.json", "health_log.csv"]
+        ])
+        return ExportPackage(json: json, csv: csv, metadata: metadata)
+    }
+
+    static func writeTemporaryFiles(_ package: ExportPackage) throws -> [URL] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MindnightExport-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let jsonURL = directory.appendingPathComponent("health_log.json")
+        let csvURL = directory.appendingPathComponent("health_log.csv")
+        let metadataURL = directory.appendingPathComponent("export_metadata.json")
+        try package.json.write(to: jsonURL, options: .atomic)
+        try package.csv.write(to: csvURL, options: .atomic)
+        try package.metadata.write(to: metadataURL, options: .atomic)
+        return [jsonURL, csvURL, metadataURL]
+    }
+
+    static func snapshot(from context: ModelContext, options: ExportOptions) throws -> HealthLogExport {
+        let checkIns = try context.fetch(FetchDescriptor<CheckIn>(sortBy: [SortDescriptor(\.occurredAt)]))
+        let nights = try context.fetch(FetchDescriptor<NightEvent>(sortBy: [SortDescriptor(\.occurredAt)]))
+        let days = try context.fetch(FetchDescriptor<DaytimeEvent>(sortBy: [SortDescriptor(\.occurredAt)]))
+        let doses = try context.fetch(FetchDescriptor<MedicationDose>(sortBy: [SortDescriptor(\.occurredAt)]))
+        let workouts = try context.fetch(FetchDescriptor<WorkoutRecord>(sortBy: [SortDescriptor(\.startedAt)]))
+        let steps = try context.fetch(FetchDescriptor<DailySteps>(sortBy: [SortDescriptor(\.localDate)]))
+
+        return HealthLogExport(
+            schemaVersion: TimeFormatting.schemaVersion,
+            exportedAt: TimeFormatting.iso8601WithOffset(for: Date(), timeZone: options.timeZone),
+            timeZone: options.timeZone.identifier,
+            includeS: options.includeS,
+            checkIns: checkIns.filter { inRange($0.occurredAt, options: options) }.map { exportCheckIn($0, includeS: options.includeS) },
+            nightEvents: nights.filter { inRange($0.occurredAt, options: options) }.map(exportNight),
+            daytimeEvents: days.filter { inRange($0.occurredAt, options: options) }.map(exportDay),
+            medicationDoses: doses.filter { inRange($0.occurredAt, options: options) }.map(exportDose),
+            workouts: workouts.filter { inRange($0.startedAt, options: options) }.map(exportWorkout),
+            dailySteps: steps.filter { stepInRange($0.localDate, options: options) }.map(exportSteps)
+        )
+    }
+
+    static func exportCheckIn(_ checkIn: CheckIn, includeS: Bool) -> CheckInExport {
+        var record = CheckInExport(
+            id: checkIn.id.uuidString,
+            kind: checkIn.kind.rawValue,
+            createdAt: stamp(checkIn.createdAt, timeZone: checkIn.timeZoneIdentifier),
+            updatedAt: stamp(checkIn.updatedAt, timeZone: checkIn.timeZoneIdentifier),
+            occurredAt: stamp(checkIn.occurredAt, timeZone: checkIn.timeZoneIdentifier),
+            localDate: checkIn.localDate,
+            timeZone: checkIn.timeZoneIdentifier,
+            utcOffsetSeconds: checkIn.utcOffsetSeconds,
+            source: "manual",
+            bedtime: checkIn.bedtime.map { stamp($0, timeZone: checkIn.timeZoneIdentifier) },
+            wakeTime: checkIn.wakeTime.map { stamp($0, timeZone: checkIn.timeZoneIdentifier) },
+            awakeningCount: checkIn.awakeningCount,
+            minutesAwake: checkIn.minutesAwake,
+            sleepQuality: scale(checkIn.sleepQuality, name: "sleepQuality"),
+            morningEnergy: scale(checkIn.morningEnergy, name: "morningEnergy"),
+            morningNote: emptyToNil(checkIn.morningNote),
+            mentalWorkload: scale(checkIn.mentalWorkload, name: "mentalWorkload"),
+            focus: scale(checkIn.focus, name: "focus"),
+            mentalRestlessness: scale(checkIn.mentalRestlessness, name: "mentalRestlessness"),
+            physicalFatigue: scale(checkIn.physicalFatigue, name: "physicalFatigue"),
+            mood: scale(checkIn.mood, name: "mood"),
+            workStress: workStressExport(checkIn.workStress),
+            eveningNote: emptyToNil(checkIn.eveningNote),
+            suggestedBedtime: checkIn.suggestedBedtime.map { stamp($0, timeZone: checkIn.timeZoneIdentifier) },
+            s: nil
+        )
+        if includeS, checkIn.kind == .evening {
+            record.s = checkIn.sStatus?.rawValue ?? OptionalYesNo.notRecorded.rawValue
+        }
+        return record
+    }
+
+    private static func exportNight(_ event: NightEvent) -> NightEventExport {
+        NightEventExport(
+            id: event.id.uuidString,
+            createdAt: stamp(event.createdAt, timeZone: event.timeZoneIdentifier),
+            updatedAt: stamp(event.updatedAt, timeZone: event.timeZoneIdentifier),
+            occurredAt: stamp(event.occurredAt, timeZone: event.timeZoneIdentifier),
+            localDate: event.localDate,
+            timeZone: event.timeZoneIdentifier,
+            utcOffsetSeconds: event.utcOffsetSeconds,
+            source: "manual",
+            tags: event.tags,
+            returnToSleepAt: event.returnToSleepAt.map { stamp($0, timeZone: event.timeZoneIdentifier) },
+            note: emptyToNil(event.note)
+        )
+    }
+
+    private static func exportDay(_ event: DaytimeEvent) -> DaytimeEventExport {
+        DaytimeEventExport(
+            id: event.id.uuidString,
+            createdAt: stamp(event.createdAt, timeZone: event.timeZoneIdentifier),
+            updatedAt: stamp(event.updatedAt, timeZone: event.timeZoneIdentifier),
+            occurredAt: stamp(event.occurredAt, timeZone: event.timeZoneIdentifier),
+            localDate: event.localDate,
+            timeZone: event.timeZoneIdentifier,
+            utcOffsetSeconds: event.utcOffsetSeconds,
+            source: "manual",
+            tags: event.tags,
+            intensity: event.intensity,
+            note: emptyToNil(event.note),
+            context: emptyToNil(event.context)
+        )
+    }
+
+    private static func exportDose(_ dose: MedicationDose) -> MedicationDoseExport {
+        MedicationDoseExport(
+            id: dose.healthKitUUID,
+            occurredAt: stamp(dose.occurredAt, timeZone: dose.timeZoneIdentifier),
+            scheduledAt: dose.scheduledAt.map { stamp($0, timeZone: dose.timeZoneIdentifier) },
+            localDate: dose.localDate,
+            timeZone: dose.timeZoneIdentifier,
+            utcOffsetSeconds: dose.utcOffsetSeconds,
+            source: "HealthKit",
+            medicationName: dose.medicationName,
+            conceptIdentifier: dose.conceptIdentifier,
+            status: dose.statusRaw,
+            healthKitStatus: dose.healthKitStatusRaw,
+            doseQuantity: dose.doseQuantity,
+            scheduledDoseQuantity: dose.scheduledDoseQuantity,
+            unit: dose.unit,
+            scheduleType: dose.scheduleType,
+            sourceName: dose.sourceName
+        )
+    }
+
+    private static func exportWorkout(_ workout: WorkoutRecord) -> WorkoutExport {
+        WorkoutExport(
+            id: workout.healthKitUUID,
+            startedAt: stamp(workout.startedAt, timeZone: workout.timeZoneIdentifier),
+            endedAt: stamp(workout.endedAt, timeZone: workout.timeZoneIdentifier),
+            durationSeconds: workout.durationSeconds,
+            localDate: workout.localDate,
+            timeZone: workout.timeZoneIdentifier,
+            utcOffsetSeconds: workout.utcOffsetSeconds,
+            source: "HealthKit",
+            activityName: workout.activityName,
+            sourceName: workout.sourceName
+        )
+    }
+
+    private static func exportSteps(_ steps: DailySteps) -> DailyStepsExport {
+        DailyStepsExport(
+            localDate: steps.localDate,
+            timeZone: steps.timeZoneIdentifier,
+            utcOffsetSeconds: steps.utcOffsetSeconds,
+            source: steps.source,
+            stepCount: steps.stepCount,
+            availability: steps.availabilityRaw
+        )
+    }
+
+    static func csvData(from payload: HealthLogExport) -> Data {
+        var rows = ["type,id,localDate,occurredAt,timeZone,field,value,unit,source"]
+        for checkIn in payload.checkIns {
+            appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "kind", value: checkIn.kind, unit: "", source: checkIn.source)
+            appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "bedtime", value: checkIn.bedtime, source: checkIn.source)
+            appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "wakeTime", value: checkIn.wakeTime, source: checkIn.source)
+            appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "awakeningCount", value: checkIn.awakeningCount.map(String.init), source: checkIn.source)
+            appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "minutesAwake", value: checkIn.minutesAwake.map(String.init), unit: "min", source: checkIn.source)
+            appendScale(&rows, checkIn: checkIn, field: "sleepQuality", scale: checkIn.sleepQuality)
+            appendScale(&rows, checkIn: checkIn, field: "morningEnergy", scale: checkIn.morningEnergy)
+            appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "morningNote", value: checkIn.morningNote, source: checkIn.source)
+            appendScale(&rows, checkIn: checkIn, field: "mentalWorkload", scale: checkIn.mentalWorkload)
+            appendScale(&rows, checkIn: checkIn, field: "focus", scale: checkIn.focus)
+            appendScale(&rows, checkIn: checkIn, field: "mentalRestlessness", scale: checkIn.mentalRestlessness)
+            appendScale(&rows, checkIn: checkIn, field: "physicalFatigue", scale: checkIn.physicalFatigue)
+            appendScale(&rows, checkIn: checkIn, field: "mood", scale: checkIn.mood)
+            if let work = checkIn.workStress {
+                appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "workStress", value: work.status, unit: work.score.map(String.init) ?? "", source: checkIn.source)
+            }
+            if payload.includeS, let s = checkIn.s {
+                appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "S", value: s, unit: "", source: checkIn.source)
+            }
+            appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "eveningNote", value: checkIn.eveningNote, source: checkIn.source)
+        }
+        for event in payload.nightEvents {
+            appendCSV(&rows, type: "nightEvent", id: event.id, localDate: event.localDate, occurredAt: event.occurredAt, timeZone: event.timeZone, field: "tags", value: event.tags.joined(separator: "|"), unit: "", source: event.source)
+            appendOptional(&rows, type: "nightEvent", id: event.id, localDate: event.localDate, occurredAt: event.occurredAt, timeZone: event.timeZone, field: "returnToSleepAt", value: event.returnToSleepAt, source: event.source)
+        }
+        for event in payload.daytimeEvents {
+            appendCSV(&rows, type: "daytimeEvent", id: event.id, localDate: event.localDate, occurredAt: event.occurredAt, timeZone: event.timeZone, field: "tags", value: event.tags.joined(separator: "|"), unit: "", source: event.source)
+            appendOptional(&rows, type: "daytimeEvent", id: event.id, localDate: event.localDate, occurredAt: event.occurredAt, timeZone: event.timeZone, field: "intensity", value: event.intensity.map(String.init), source: event.source)
+        }
+        for dose in payload.medicationDoses {
+            appendCSV(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "status", value: dose.status, unit: dose.unit, source: dose.source)
+            appendOptional(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "doseQuantity", value: dose.doseQuantity.map { String($0) }, unit: dose.unit, source: dose.source)
+            appendCSV(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "medicationName", value: dose.medicationName, unit: "", source: dose.source)
+            appendOptional(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "scheduledAt", value: dose.scheduledAt, source: dose.source)
+        }
+        for workout in payload.workouts {
+            appendCSV(&rows, type: "workout", id: workout.id, localDate: workout.localDate, occurredAt: workout.startedAt, timeZone: workout.timeZone, field: "activityName", value: workout.activityName, unit: "", source: workout.source)
+            appendCSV(&rows, type: "workout", id: workout.id, localDate: workout.localDate, occurredAt: workout.startedAt, timeZone: workout.timeZone, field: "durationSeconds", value: String(workout.durationSeconds), unit: "s", source: workout.source)
+        }
+        for steps in payload.dailySteps {
+            appendCSV(&rows, type: "dailySteps", id: steps.localDate, localDate: steps.localDate, occurredAt: steps.localDate, timeZone: steps.timeZone, field: "availability", value: steps.availability, unit: "", source: steps.source)
+            appendOptional(&rows, type: "dailySteps", id: steps.localDate, localDate: steps.localDate, occurredAt: steps.localDate, timeZone: steps.timeZone, field: "stepCount", value: steps.stepCount.map { String($0) }, unit: "count", source: steps.source)
+        }
+        return rows.joined(separator: "\n").data(using: .utf8) ?? Data()
+    }
+
+    private static func appendScale(_ rows: inout [String], checkIn: CheckInExport, field: String, scale: ScaleExport?) {
+        guard let scale else { return }
+        appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: field, value: String(scale.value), unit: scale.descriptor, source: checkIn.source)
+    }
+
+    private static func appendOptional(
+        _ rows: inout [String],
+        type: String,
+        id: String,
+        localDate: String,
+        occurredAt: String,
+        timeZone: String,
+        field: String,
+        value: String?,
+        unit: String = "",
+        source: String
+    ) {
+        guard let value else { return }
+        appendCSV(&rows, type: type, id: id, localDate: localDate, occurredAt: occurredAt, timeZone: timeZone, field: field, value: value, unit: unit, source: source)
+    }
+
+    private static func appendCSV(
+        _ rows: inout [String],
+        type: String,
+        id: String,
+        localDate: String,
+        occurredAt: String,
+        timeZone: String,
+        field: String,
+        value: String,
+        unit: String,
+        source: String
+    ) {
+        let columns = [type, id, localDate, occurredAt, timeZone, field, value, unit, source].map(csvEscape)
+        rows.append(columns.joined(separator: ","))
+    }
+
+    static func encodeJSONObject(_ object: Any) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    static func jsonObject(from payload: HealthLogExport) -> [String: Any] {
+        [
+            "schemaVersion": payload.schemaVersion,
+            "exportedAt": payload.exportedAt,
+            "timeZone": payload.timeZone,
+            "includeS": payload.includeS,
+            "checkIns": payload.checkIns.map(jsonObject(from:)),
+            "nightEvents": payload.nightEvents.map(jsonObject(from:)),
+            "daytimeEvents": payload.daytimeEvents.map(jsonObject(from:)),
+            "medicationDoses": payload.medicationDoses.map(jsonObject(from:)),
+            "workouts": payload.workouts.map(jsonObject(from:)),
+            "dailySteps": payload.dailySteps.map(jsonObject(from:))
+        ]
+    }
+
+    private static func jsonObject(from checkIn: CheckInExport) -> [String: Any] {
+        var object: [String: Any] = [
+            "id": checkIn.id,
+            "kind": checkIn.kind,
+            "createdAt": checkIn.createdAt,
+            "updatedAt": checkIn.updatedAt,
+            "occurredAt": checkIn.occurredAt,
+            "localDate": checkIn.localDate,
+            "timeZone": checkIn.timeZone,
+            "utcOffsetSeconds": checkIn.utcOffsetSeconds,
+            "source": checkIn.source,
+            "bedtime": json(checkIn.bedtime),
+            "wakeTime": json(checkIn.wakeTime),
+            "awakeningCount": json(checkIn.awakeningCount),
+            "minutesAwake": json(checkIn.minutesAwake),
+            "sleepQuality": json(checkIn.sleepQuality),
+            "morningEnergy": json(checkIn.morningEnergy),
+            "morningNote": json(checkIn.morningNote),
+            "mentalWorkload": json(checkIn.mentalWorkload),
+            "focus": json(checkIn.focus),
+            "mentalRestlessness": json(checkIn.mentalRestlessness),
+            "physicalFatigue": json(checkIn.physicalFatigue),
+            "mood": json(checkIn.mood),
+            "workStress": json(checkIn.workStress),
+            "eveningNote": json(checkIn.eveningNote),
+            "suggestedBedtime": json(checkIn.suggestedBedtime)
+        ]
+        if let s = checkIn.s {
+            object["s"] = s
+        }
+        return object
+    }
+
+    private static func jsonObject(from event: NightEventExport) -> [String: Any] {
+        [
+            "id": event.id,
+            "createdAt": event.createdAt,
+            "updatedAt": event.updatedAt,
+            "occurredAt": event.occurredAt,
+            "localDate": event.localDate,
+            "timeZone": event.timeZone,
+            "utcOffsetSeconds": event.utcOffsetSeconds,
+            "source": event.source,
+            "tags": event.tags,
+            "returnToSleepAt": json(event.returnToSleepAt),
+            "note": json(event.note)
+        ]
+    }
+
+    private static func jsonObject(from event: DaytimeEventExport) -> [String: Any] {
+        [
+            "id": event.id,
+            "createdAt": event.createdAt,
+            "updatedAt": event.updatedAt,
+            "occurredAt": event.occurredAt,
+            "localDate": event.localDate,
+            "timeZone": event.timeZone,
+            "utcOffsetSeconds": event.utcOffsetSeconds,
+            "source": event.source,
+            "tags": event.tags,
+            "intensity": json(event.intensity),
+            "note": json(event.note),
+            "context": json(event.context)
+        ]
+    }
+
+    private static func jsonObject(from dose: MedicationDoseExport) -> [String: Any] {
+        [
+            "id": dose.id,
+            "occurredAt": dose.occurredAt,
+            "scheduledAt": json(dose.scheduledAt),
+            "localDate": dose.localDate,
+            "timeZone": dose.timeZone,
+            "utcOffsetSeconds": dose.utcOffsetSeconds,
+            "source": dose.source,
+            "medicationName": dose.medicationName,
+            "conceptIdentifier": dose.conceptIdentifier,
+            "status": dose.status,
+            "healthKitStatus": dose.healthKitStatus,
+            "doseQuantity": json(dose.doseQuantity),
+            "scheduledDoseQuantity": json(dose.scheduledDoseQuantity),
+            "unit": dose.unit,
+            "scheduleType": dose.scheduleType,
+            "sourceName": json(dose.sourceName)
+        ]
+    }
+
+    private static func jsonObject(from workout: WorkoutExport) -> [String: Any] {
+        [
+            "id": workout.id,
+            "startedAt": workout.startedAt,
+            "endedAt": workout.endedAt,
+            "durationSeconds": workout.durationSeconds,
+            "localDate": workout.localDate,
+            "timeZone": workout.timeZone,
+            "utcOffsetSeconds": workout.utcOffsetSeconds,
+            "source": workout.source,
+            "activityName": workout.activityName,
+            "sourceName": json(workout.sourceName)
+        ]
+    }
+
+    private static func jsonObject(from steps: DailyStepsExport) -> [String: Any] {
+        [
+            "localDate": steps.localDate,
+            "timeZone": steps.timeZone,
+            "utcOffsetSeconds": steps.utcOffsetSeconds,
+            "source": steps.source,
+            "stepCount": json(steps.stepCount),
+            "availability": steps.availability
+        ]
+    }
+
+    private static func json(_ value: String?) -> Any { value ?? NSNull() }
+    private static func json(_ value: Int?) -> Any { value ?? NSNull() }
+    private static func json(_ value: Double?) -> Any { value ?? NSNull() }
+    private static func json(_ value: ScaleExport?) -> Any {
+        guard let value else { return NSNull() }
+        return [
+            "name": value.name,
+            "value": value.value,
+            "min": value.min,
+            "max": value.max,
+            "descriptor": value.descriptor
+        ]
+    }
+    private static func json(_ value: WorkStressExport?) -> Any {
+        guard let value else { return NSNull() }
+        return [
+            "status": value.status,
+            "score": json(value.score)
+        ]
+    }
+
+    static func csvEscape(_ value: String) -> String {
+        if value.contains(",") || value.contains("\"") || value.contains("\n") {
+            return "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
+        }
+        return value
+    }
+
+    private static func inRange(_ date: Date, options: ExportOptions) -> Bool {
+        if let start = options.startDate, date < start { return false }
+        if let end = options.endDate, date > end { return false }
+        return true
+    }
+
+    private static func stepInRange(_ localDate: String, options: ExportOptions) -> Bool {
+        if options.startDate == nil && options.endDate == nil { return true }
+        let formatter = DateFormatter()
+        formatter.calendar = TimeFormatting.calendar(timeZone: options.timeZone)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = options.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: localDate) else { return true }
+        if let start = options.startDate, date < TimeFormatting.startOfLocalDay(for: start, timeZone: options.timeZone) { return false }
+        if let end = options.endDate, date > end { return false }
+        return true
+    }
+
+    private static func stamp(_ date: Date, timeZone identifier: String) -> String {
+        TimeFormatting.iso8601WithOffset(for: date, timeZone: TimeZone(identifier: identifier) ?? .current)
+    }
+
+    private static func scale(_ value: Int?, name: String) -> ScaleExport? {
+        guard let value else { return nil }
+        return ScaleExport(name: name, value: value, min: 1, max: 5, descriptor: "1-5")
+    }
+
+    private static func workStressExport(_ value: WorkStressValue?) -> WorkStressExport? {
+        guard let value else { return WorkStressExport(status: WorkStressValue.notRecorded.rawValue, score: nil) }
+        return WorkStressExport(status: value.rawValue, score: value.numericScore)
+    }
+
+    private static func emptyToNil(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+struct HealthLogExport: Codable, Equatable {
+    var schemaVersion: Int
+    var exportedAt: String
+    var timeZone: String
+    var includeS: Bool
+    var checkIns: [CheckInExport]
+    var nightEvents: [NightEventExport]
+    var daytimeEvents: [DaytimeEventExport]
+    var medicationDoses: [MedicationDoseExport]
+    var workouts: [WorkoutExport]
+    var dailySteps: [DailyStepsExport]
+}
+
+struct CheckInExport: Codable, Equatable {
+    var id: String
+    var kind: String
+    var createdAt: String
+    var updatedAt: String
+    var occurredAt: String
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var bedtime: String?
+    var wakeTime: String?
+    var awakeningCount: Int?
+    var minutesAwake: Int?
+    var sleepQuality: ScaleExport?
+    var morningEnergy: ScaleExport?
+    var morningNote: String?
+    var mentalWorkload: ScaleExport?
+    var focus: ScaleExport?
+    var mentalRestlessness: ScaleExport?
+    var physicalFatigue: ScaleExport?
+    var mood: ScaleExport?
+    var workStress: WorkStressExport?
+    var eveningNote: String?
+    var suggestedBedtime: String?
+    var s: String?
+}
+
+struct ScaleExport: Codable, Equatable {
+    var name: String
+    var value: Int
+    var min: Int
+    var max: Int
+    var descriptor: String
+}
+
+struct WorkStressExport: Codable, Equatable {
+    var status: String
+    var score: Int?
+}
+
+struct NightEventExport: Codable, Equatable {
+    var id: String
+    var createdAt: String
+    var updatedAt: String
+    var occurredAt: String
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var tags: [String]
+    var returnToSleepAt: String?
+    var note: String?
+}
+
+struct DaytimeEventExport: Codable, Equatable {
+    var id: String
+    var createdAt: String
+    var updatedAt: String
+    var occurredAt: String
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var tags: [String]
+    var intensity: Int?
+    var note: String?
+    var context: String?
+}
+
+struct MedicationDoseExport: Codable, Equatable {
+    var id: String
+    var occurredAt: String
+    var scheduledAt: String?
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var medicationName: String
+    var conceptIdentifier: String
+    var status: String
+    var healthKitStatus: String
+    var doseQuantity: Double?
+    var scheduledDoseQuantity: Double?
+    var unit: String
+    var scheduleType: String
+    var sourceName: String?
+}
+
+struct WorkoutExport: Codable, Equatable {
+    var id: String
+    var startedAt: String
+    var endedAt: String
+    var durationSeconds: Double
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var activityName: String
+    var sourceName: String?
+}
+
+struct DailyStepsExport: Codable, Equatable {
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var stepCount: Double?
+    var availability: String
+}
+
+struct ExportMetadata: Codable, Equatable {
+    var schemaVersion: Int
+    var exportedAt: String
+    var timeZone: String
+    var includeS: Bool
+    var rangeStart: String?
+    var rangeEnd: String?
+    var files: [String]
+}
