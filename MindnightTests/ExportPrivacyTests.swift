@@ -1,6 +1,7 @@
 import XCTest
 @testable import Mindnight
 
+@MainActor
 final class ExportPrivacyTests: XCTestCase {
     func testSIsOmittedFromExportByDefault() {
         let evening = CheckIn(kind: .evening)

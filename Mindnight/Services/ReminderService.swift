@@ -39,6 +39,7 @@ enum ReminderService {
         }
     }
 
+    @MainActor
     private static func schedule(id: String, hour: Int, minute: Int, title: String, body: String) async {
         var components = DateComponents()
         components.hour = hour

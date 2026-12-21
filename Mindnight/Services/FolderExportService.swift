@@ -62,7 +62,7 @@ enum FolderExportService {
         settings.lastExportAt = Date()
     }
 
-    private static func writeAtomically(_ data: Data, named name: String, in folder: URL) throws {
+    private static func writeAtomically(_ data: Foundation.Data, named name: String, in folder: URL) throws {
         let destination = folder.appendingPathComponent(name)
         let temporary = folder.appendingPathComponent(".\(name).tmp")
         let coordinator = NSFileCoordinator()

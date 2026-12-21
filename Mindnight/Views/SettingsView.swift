@@ -155,7 +155,7 @@ struct SettingsView: View {
     }
 
     private func refreshReminders() {
-        Task {
+        Task { @MainActor in
             _ = await ReminderService.requestPermission()
             await ReminderService.reschedule(using: settings)
         }
@@ -173,7 +173,7 @@ struct SettingsView: View {
     }
 
     private func shareManualExport() {
-        Task {
+        Task { @MainActor in
             await health.importRecent(into: modelContext, days: settings.importHistoryDays)
             do {
                 let range = exportRange.dates()
@@ -194,7 +194,7 @@ struct SettingsView: View {
     }
 
     private func exportToFolder() {
-        Task {
+        Task { @MainActor in
             await health.importRecent(into: modelContext, days: settings.importHistoryDays)
             do {
                 try FolderExportService.exportFullLog(context: modelContext, settings: settings)

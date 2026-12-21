@@ -58,7 +58,7 @@ struct RootView: View {
         }
         .onAppear {
             lock.lockIfNeeded(enabled: settings.lockEnabled)
-            Task {
+            Task { @MainActor in
                 await ReminderService.reschedule(using: settings)
             }
         }
@@ -67,7 +67,7 @@ struct RootView: View {
                 lock.isLocked = true
             }
             if phase == .active, settings.healthAccessRequested {
-                Task {
+                Task { @MainActor in
                     await health.importRecent(
                         into: container.mainContext,
                         days: settings.importHistoryDays

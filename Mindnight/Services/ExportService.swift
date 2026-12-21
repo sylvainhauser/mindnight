@@ -16,27 +16,27 @@ struct ExportOptions {
 }
 
 struct ExportPackage {
-    var json: Data
-    var csv: Data
-    var metadata: Data
+    var json: Foundation.Data
+    var csv: Foundation.Data
+    var metadata: Foundation.Data
 }
 
 enum ExportService {
+    @MainActor
     static func build(from context: ModelContext, options: ExportOptions) throws -> ExportPackage {
         let payload = try snapshot(from: context, options: options)
-        let json = try encodeJSONObject(jsonObject(from: payload))
-
-        let csv = csvData(from: payload)
-        let metadata = try encodeJSONObject([
+        let jsonBytes = try encodeJSONObject(jsonObject(from: payload))
+        let csvBytes = makeCSVData(from: payload)
+        let metadataBytes = try encodeJSONObject([
             "schemaVersion": TimeFormatting.schemaVersion,
             "exportedAt": TimeFormatting.iso8601WithOffset(for: Date(), timeZone: options.timeZone),
             "timeZone": options.timeZone.identifier,
             "includeS": options.includeS,
-            "rangeStart": json(options.startDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
-            "rangeEnd": json(options.endDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
+            "rangeStart": jsonValue(options.startDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
+            "rangeEnd": jsonValue(options.endDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
             "files": ["health_log.json", "health_log.csv"]
         ])
-        return ExportPackage(json: json, csv: csv, metadata: metadata)
+        return ExportPackage(json: jsonBytes, csv: csvBytes, metadata: metadataBytes)
     }
 
     static func writeTemporaryFiles(_ package: ExportPackage) throws -> [URL] {
@@ -51,6 +51,7 @@ enum ExportService {
         return [jsonURL, csvURL, metadataURL]
     }
 
+    @MainActor
     static func snapshot(from context: ModelContext, options: ExportOptions) throws -> HealthLogExport {
         let checkIns = try context.fetch(FetchDescriptor<CheckIn>(sortBy: [SortDescriptor(\.occurredAt)]))
         let nights = try context.fetch(FetchDescriptor<NightEvent>(sortBy: [SortDescriptor(\.occurredAt)]))
@@ -187,7 +188,11 @@ enum ExportService {
         )
     }
 
-    static func csvData(from payload: HealthLogExport) -> Data {
+    static func csvData(from payload: HealthLogExport) -> Foundation.Data {
+        makeCSVData(from: payload)
+    }
+
+    static func makeCSVData(from payload: HealthLogExport) -> Foundation.Data {
         var rows = ["type,id,localDate,occurredAt,timeZone,field,value,unit,source"]
         for checkIn in payload.checkIns {
             appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "kind", value: checkIn.kind, unit: "", source: checkIn.source)
@@ -233,7 +238,7 @@ enum ExportService {
             appendCSV(&rows, type: "dailySteps", id: steps.localDate, localDate: steps.localDate, occurredAt: steps.localDate, timeZone: steps.timeZone, field: "availability", value: steps.availability, unit: "", source: steps.source)
             appendOptional(&rows, type: "dailySteps", id: steps.localDate, localDate: steps.localDate, occurredAt: steps.localDate, timeZone: steps.timeZone, field: "stepCount", value: steps.stepCount.map { String($0) }, unit: "count", source: steps.source)
         }
-        return rows.joined(separator: "\n").data(using: .utf8) ?? Data()
+        return rows.joined(separator: "\n").data(using: .utf8) ?? Foundation.Data()
     }
 
     private static func appendScale(_ rows: inout [String], checkIn: CheckInExport, field: String, scale: ScaleExport?) {
@@ -273,7 +278,7 @@ enum ExportService {
         rows.append(columns.joined(separator: ","))
     }
 
-    static func encodeJSONObject(_ object: Any) throws -> Data {
+    static func encodeJSONObject(_ object: Any) throws -> Foundation.Data {
         try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -303,21 +308,21 @@ enum ExportService {
             "timeZone": checkIn.timeZone,
             "utcOffsetSeconds": checkIn.utcOffsetSeconds,
             "source": checkIn.source,
-            "bedtime": json(checkIn.bedtime),
-            "wakeTime": json(checkIn.wakeTime),
-            "awakeningCount": json(checkIn.awakeningCount),
-            "minutesAwake": json(checkIn.minutesAwake),
-            "sleepQuality": json(checkIn.sleepQuality),
-            "morningEnergy": json(checkIn.morningEnergy),
-            "morningNote": json(checkIn.morningNote),
-            "mentalWorkload": json(checkIn.mentalWorkload),
-            "focus": json(checkIn.focus),
-            "mentalRestlessness": json(checkIn.mentalRestlessness),
-            "physicalFatigue": json(checkIn.physicalFatigue),
-            "mood": json(checkIn.mood),
-            "workStress": json(checkIn.workStress),
-            "eveningNote": json(checkIn.eveningNote),
-            "suggestedBedtime": json(checkIn.suggestedBedtime)
+            "bedtime": jsonValue(checkIn.bedtime),
+            "wakeTime": jsonValue(checkIn.wakeTime),
+            "awakeningCount": jsonValue(checkIn.awakeningCount),
+            "minutesAwake": jsonValue(checkIn.minutesAwake),
+            "sleepQuality": jsonValue(checkIn.sleepQuality),
+            "morningEnergy": jsonValue(checkIn.morningEnergy),
+            "morningNote": jsonValue(checkIn.morningNote),
+            "mentalWorkload": jsonValue(checkIn.mentalWorkload),
+            "focus": jsonValue(checkIn.focus),
+            "mentalRestlessness": jsonValue(checkIn.mentalRestlessness),
+            "physicalFatigue": jsonValue(checkIn.physicalFatigue),
+            "mood": jsonValue(checkIn.mood),
+            "workStress": jsonValue(checkIn.workStress),
+            "eveningNote": jsonValue(checkIn.eveningNote),
+            "suggestedBedtime": jsonValue(checkIn.suggestedBedtime)
         ]
         if let s = checkIn.s {
             object["s"] = s
@@ -336,8 +341,8 @@ enum ExportService {
             "utcOffsetSeconds": event.utcOffsetSeconds,
             "source": event.source,
             "tags": event.tags,
-            "returnToSleepAt": json(event.returnToSleepAt),
-            "note": json(event.note)
+            "returnToSleepAt": jsonValue(event.returnToSleepAt),
+            "note": jsonValue(event.note)
         ]
     }
 
@@ -352,9 +357,9 @@ enum ExportService {
             "utcOffsetSeconds": event.utcOffsetSeconds,
             "source": event.source,
             "tags": event.tags,
-            "intensity": json(event.intensity),
-            "note": json(event.note),
-            "context": json(event.context)
+            "intensity": jsonValue(event.intensity),
+            "note": jsonValue(event.note),
+            "context": jsonValue(event.context)
         ]
     }
 
@@ -362,7 +367,7 @@ enum ExportService {
         [
             "id": dose.id,
             "occurredAt": dose.occurredAt,
-            "scheduledAt": json(dose.scheduledAt),
+            "scheduledAt": jsonValue(dose.scheduledAt),
             "localDate": dose.localDate,
             "timeZone": dose.timeZone,
             "utcOffsetSeconds": dose.utcOffsetSeconds,
@@ -371,11 +376,11 @@ enum ExportService {
             "conceptIdentifier": dose.conceptIdentifier,
             "status": dose.status,
             "healthKitStatus": dose.healthKitStatus,
-            "doseQuantity": json(dose.doseQuantity),
-            "scheduledDoseQuantity": json(dose.scheduledDoseQuantity),
+            "doseQuantity": jsonValue(dose.doseQuantity),
+            "scheduledDoseQuantity": jsonValue(dose.scheduledDoseQuantity),
             "unit": dose.unit,
             "scheduleType": dose.scheduleType,
-            "sourceName": json(dose.sourceName)
+            "sourceName": jsonValue(dose.sourceName)
         ]
     }
 
@@ -390,7 +395,7 @@ enum ExportService {
             "utcOffsetSeconds": workout.utcOffsetSeconds,
             "source": workout.source,
             "activityName": workout.activityName,
-            "sourceName": json(workout.sourceName)
+            "sourceName": jsonValue(workout.sourceName)
         ]
     }
 
@@ -400,15 +405,15 @@ enum ExportService {
             "timeZone": steps.timeZone,
             "utcOffsetSeconds": steps.utcOffsetSeconds,
             "source": steps.source,
-            "stepCount": json(steps.stepCount),
+            "stepCount": jsonValue(steps.stepCount),
             "availability": steps.availability
         ]
     }
 
-    private static func json(_ value: String?) -> Any { value ?? NSNull() }
-    private static func json(_ value: Int?) -> Any { value ?? NSNull() }
-    private static func json(_ value: Double?) -> Any { value ?? NSNull() }
-    private static func json(_ value: ScaleExport?) -> Any {
+    private static func jsonValue(_ value: String?) -> Any { value ?? NSNull() }
+    private static func jsonValue(_ value: Int?) -> Any { value ?? NSNull() }
+    private static func jsonValue(_ value: Double?) -> Any { value ?? NSNull() }
+    private static func jsonValue(_ value: ScaleExport?) -> Any {
         guard let value else { return NSNull() }
         return [
             "name": value.name,
@@ -418,11 +423,11 @@ enum ExportService {
             "descriptor": value.descriptor
         ]
     }
-    private static func json(_ value: WorkStressExport?) -> Any {
+    private static func jsonValue(_ value: WorkStressExport?) -> Any {
         guard let value else { return NSNull() }
         return [
             "status": value.status,
-            "score": json(value.score)
+            "score": jsonValue(value.score)
         ]
     }
 

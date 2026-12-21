@@ -98,7 +98,7 @@ struct HomeView: View {
                 }
             }
         }
-        .task {
+        .task { @MainActor in
             if settings.healthAccessRequested {
                 await health.importRecent(into: modelContext, days: settings.importHistoryDays)
             }
