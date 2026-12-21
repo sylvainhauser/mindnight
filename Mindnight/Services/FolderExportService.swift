@@ -22,6 +22,7 @@ enum FolderExportError: LocalizedError {
 }
 
 enum FolderExportService {
+    @MainActor
     static func storeBookmark(for url: URL, settings: AppSettings) throws {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
@@ -31,6 +32,7 @@ enum FolderExportService {
         settings.folderBookmark = data
     }
 
+    @MainActor
     static func resolveFolder(settings: AppSettings) throws -> URL {
         guard let data = settings.folderBookmark else { throw FolderExportError.noFolder }
         var stale = false
