@@ -103,6 +103,28 @@ final class AppSettings: ObservableObject {
         pendingWakeTime = Date()
     }
 
+    /// First tap records now; second tap clears the saved time.
+    @discardableResult
+    func toggleSleepNow() -> Bool {
+        if pendingBedtime != nil {
+            pendingBedtime = nil
+            return false
+        }
+        pendingBedtime = Date()
+        return true
+    }
+
+    /// First tap records now; second tap clears the saved time.
+    @discardableResult
+    func toggleWakeNow() -> Bool {
+        if pendingWakeTime != nil {
+            pendingWakeTime = nil
+            return false
+        }
+        pendingWakeTime = Date()
+        return true
+    }
+
     func clearPendingSleepTimes() {
         pendingBedtime = nil
         pendingWakeTime = nil

@@ -71,6 +71,51 @@ struct LargeActionButton: View {
     }
 }
 
+struct HalfWidthActionButton: View {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    var pressed: Bool = false
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: systemImage)
+                        .font(.title3)
+                        .foregroundStyle(pressed ? MindnightTheme.selectedForeground : MindnightTheme.accent)
+                    Spacer(minLength: 0)
+                    if pressed {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(pressed ? MindnightTheme.selectedForeground.opacity(0.95) : MindnightTheme.accent)
+                            .accessibilityLabel("Saved")
+                    }
+                }
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(pressed ? MindnightTheme.selectedForeground : .primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(pressed ? MindnightTheme.selectedForeground.opacity(0.9) : .secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
+            .background(
+                pressed
+                    ? MindnightTheme.selectedFill
+                    : (colorScheme == .dark ? MindnightTheme.softCard : Color.white.opacity(0.88)),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct ScalePicker: View {
     let title: String
     let lowLabel: String

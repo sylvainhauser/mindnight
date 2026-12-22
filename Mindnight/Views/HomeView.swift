@@ -28,24 +28,32 @@ struct HomeView: View {
                     }
                     .padding(.top, 8)
 
-                    LargeActionButton(
-                        title: "Sleep",
-                        subtitle: settings.pendingBedtime.map { "Bedtime \(TimeFormatting.displayTime($0))" } ?? "Records bedtime now",
-                        systemImage: "bed.double.fill",
-                        completed: settings.pendingBedtime != nil
-                    ) {
-                        settings.recordSleepNow()
-                        quickStatus = "Bedtime saved for the next morning check-in."
-                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        HalfWidthActionButton(
+                            title: "Sleep",
+                            subtitle: settings.pendingBedtime.map { "Bedtime \(TimeFormatting.displayTime($0))" } ?? "Tap to record now",
+                            systemImage: "bed.double.fill",
+                            pressed: settings.pendingBedtime != nil
+                        ) {
+                            let saved = settings.toggleSleepNow()
+                            quickStatus = saved
+                                ? "Bedtime saved for the next morning check-in."
+                                : "Bedtime cleared."
+                        }
+                        .frame(maxWidth: .infinity)
 
-                    LargeActionButton(
-                        title: "Wake up",
-                        subtitle: settings.pendingWakeTime.map { "Wake \(TimeFormatting.displayTime($0))" } ?? "Records wake time now",
-                        systemImage: "sun.horizon.fill",
-                        completed: settings.pendingWakeTime != nil
-                    ) {
-                        settings.recordWakeNow()
-                        quickStatus = "Wake time saved for the next morning check-in."
+                        HalfWidthActionButton(
+                            title: "Wake up",
+                            subtitle: settings.pendingWakeTime.map { "Wake \(TimeFormatting.displayTime($0))" } ?? "Tap to record now",
+                            systemImage: "sun.horizon.fill",
+                            pressed: settings.pendingWakeTime != nil
+                        ) {
+                            let saved = settings.toggleWakeNow()
+                            quickStatus = saved
+                                ? "Wake time saved for the next morning check-in."
+                                : "Wake time cleared."
+                        }
+                        .frame(maxWidth: .infinity)
                     }
 
                     if let quickStatus {
