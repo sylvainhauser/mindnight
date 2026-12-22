@@ -164,6 +164,10 @@ struct HistoryView: View {
             return "Partial"
         case .present:
             return day.stepCount.map { "\(Int($0))" } ?? "Missing"
+        case .unavailable:
+            return "Unavailable"
+        case .denied:
+            return "Denied"
         }
     }
 }
