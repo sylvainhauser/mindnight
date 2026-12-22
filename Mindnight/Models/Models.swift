@@ -168,7 +168,9 @@ final class CheckIn {
     var physicalFatigue: Int?
     var mood: Int?
     var workStressRaw: String?
+    /// Legacy S values. Launch migration copies these onto `customLabelStatusRaw`.
     var sStatusRaw: String?
+    var customLabelStatusRaw: String?
     var eveningNote: String?
     var suggestedBedtime: Date?
 
@@ -206,9 +208,15 @@ final class CheckIn {
         set { workStressRaw = newValue?.rawValue }
     }
 
-    var sStatus: OptionalYesNo? {
-        get { sStatusRaw.flatMap(OptionalYesNo.init(rawValue:)) }
-        set { sStatusRaw = newValue?.rawValue }
+    var customLabelStatus: OptionalYesNo? {
+        get {
+            let raw = CustomLabel.migratedStatusRaw(legacySRaw: sStatusRaw, customRaw: customLabelStatusRaw)
+            return raw.flatMap(OptionalYesNo.init(rawValue:))
+        }
+        set {
+            customLabelStatusRaw = newValue?.rawValue
+            sStatusRaw = nil
+        }
     }
 
     var personalProjectIntensity: PersonalProjectIntensity? {

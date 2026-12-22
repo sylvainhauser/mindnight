@@ -3,34 +3,55 @@ import XCTest
 
 @MainActor
 final class ExportPrivacyTests: XCTestCase {
-    func testSIsOmittedFromExportByDefault() {
+    func testCustomLabelIsOmittedFromExportByDefault() {
         let evening = CheckIn(kind: .evening)
-        evening.sStatus = .yes
+        evening.customLabelStatus = .yes
         evening.workStress = .three
         evening.mood = 4
 
-        let exported = ExportService.exportCheckIn(evening, includeS: false)
-        XCTAssertNil(exported.s)
+        let exported = ExportService.exportCheckIn(evening, includeCustomLabel: false, customLabelName: "Night walk")
+        XCTAssertNil(exported.customLabelValue)
+        XCTAssertNil(exported.customLabelName)
         XCTAssertEqual(exported.workStress?.status, "3")
         XCTAssertEqual(exported.workStress?.score, 3)
         XCTAssertEqual(exported.mood?.value, 4)
     }
 
-    func testSIsIncludedOnlyWhenConfigured() {
+    func testCustomLabelIsIncludedOnlyWhenConfigured() {
         let evening = CheckIn(kind: .evening)
-        evening.sStatus = .no
+        evening.customLabelStatus = .no
 
-        let exported = ExportService.exportCheckIn(evening, includeS: true)
-        XCTAssertEqual(exported.s, "no")
+        let exported = ExportService.exportCheckIn(evening, includeCustomLabel: true, customLabelName: "Night walk")
+        XCTAssertEqual(exported.customLabelValue, "no")
+        XCTAssertEqual(exported.customLabelName, "Night walk")
     }
 
-    func testMissingSIsNotExportedAsNo() {
+    func testMissingCustomLabelIsNotExportedAsNo() {
         let evening = CheckIn(kind: .evening)
-        XCTAssertNil(evening.sStatus)
+        XCTAssertNil(evening.customLabelStatus)
 
-        let exported = ExportService.exportCheckIn(evening, includeS: true)
-        XCTAssertEqual(exported.s, OptionalYesNo.notRecorded.rawValue)
-        XCTAssertNotEqual(exported.s, OptionalYesNo.no.rawValue)
+        let exported = ExportService.exportCheckIn(evening, includeCustomLabel: true, customLabelName: "Night walk")
+        XCTAssertEqual(exported.customLabelValue, OptionalYesNo.notRecorded.rawValue)
+        XCTAssertNotEqual(exported.customLabelValue, OptionalYesNo.no.rawValue)
+    }
+
+    func testCustomLabelNameIsTrimmedAndCappedAt24Characters() {
+        XCTAssertEqual(CustomLabel.normalizedName("  Night walk  "), "Night walk")
+        XCTAssertEqual(CustomLabel.normalizedName("   "), "")
+        XCTAssertEqual(CustomLabel.maxNameLength, 24)
+        XCTAssertEqual(CustomLabel.normalizedName("abcdefghijklmnopqrstuvwxyz").count, 24)
+        XCTAssertEqual(CustomLabel.cappedTyping("abcdefghijklmnopqrstuvwxyz").count, 24)
+    }
+
+    func testLegacySValuesMigrateOntoTheCustomField() {
+        let evening = CheckIn(kind: .evening)
+        evening.sStatusRaw = OptionalYesNo.yes.rawValue
+        XCTAssertEqual(evening.customLabelStatus, .yes)
+
+        CustomLabel.migrate(evening)
+        XCTAssertEqual(evening.customLabelStatusRaw, OptionalYesNo.yes.rawValue)
+        XCTAssertNil(evening.sStatusRaw)
+        XCTAssertEqual(evening.customLabelStatus, .yes)
     }
 
     func testWorkStressKeepsNotWorkdaySeparateFromNotRecorded() {
@@ -40,15 +61,16 @@ final class ExportPrivacyTests: XCTestCase {
         XCTAssertNotEqual(WorkStressValue.notWorkday.rawValue, WorkStressValue.notRecorded.rawValue)
     }
 
-    func testJSONKeepsNullsAndOmitsSByDefault() throws {
+    func testJSONKeepsNullsAndOmitsCustomLabelByDefault() throws {
         let evening = CheckIn(kind: .evening)
         evening.mood = 2
+        evening.customLabelStatus = .yes
         let payload = HealthLogExport(
             schemaVersion: TimeFormatting.schemaVersion,
             exportedAt: "2026-12-21T22:00:00+11:00",
             timeZone: "Australia/Sydney",
-            includeS: false,
-            checkIns: [ExportService.exportCheckIn(evening, includeS: false)],
+            includeCustomLabel: false,
+            checkIns: [ExportService.exportCheckIn(evening, includeCustomLabel: false, customLabelName: "Night walk")],
             nightEvents: [],
             daytimeEvents: [],
             medicationDoses: [],
@@ -70,24 +92,27 @@ final class ExportPrivacyTests: XCTestCase {
         let checkIns = try XCTUnwrap(object["checkIns"] as? [[String: Any]])
         let first = try XCTUnwrap(checkIns.first)
         XCTAssertNil(first["s"])
+        XCTAssertNil(first["S"])
+        XCTAssertNil(first["Night walk"])
         XCTAssertTrue(first["bedtime"] is NSNull)
         XCTAssertEqual(object["timeZone"] as? String, "Australia/Sydney")
-        XCTAssertEqual(object["schemaVersion"] as? Int, 2)
+        XCTAssertEqual(object["schemaVersion"] as? Int, 3)
+        XCTAssertEqual(object["includeCustomLabel"] as? Bool, false)
 
         let steps = try XCTUnwrap(object["dailySteps"] as? [[String: Any]])
         XCTAssertTrue(steps.first?["stepCount"] is NSNull)
         XCTAssertEqual(steps.first?["availability"] as? String, "missing")
     }
 
-    func testCSVOmitsSUnlessIncluded() {
+    func testCSVOmitsCustomLabelUnlessIncluded() {
         let evening = CheckIn(kind: .evening)
-        evening.sStatus = .yes
+        evening.customLabelStatus = .yes
         let hidden = HealthLogExport(
             schemaVersion: TimeFormatting.schemaVersion,
             exportedAt: "2026-12-21T22:00:00+11:00",
             timeZone: "Australia/Sydney",
-            includeS: false,
-            checkIns: [ExportService.exportCheckIn(evening, includeS: false)],
+            includeCustomLabel: false,
+            checkIns: [ExportService.exportCheckIn(evening, includeCustomLabel: false, customLabelName: "Night walk")],
             nightEvents: [],
             daytimeEvents: [],
             medicationDoses: [],
@@ -98,8 +123,9 @@ final class ExportPrivacyTests: XCTestCase {
             schemaVersion: TimeFormatting.schemaVersion,
             exportedAt: hidden.exportedAt,
             timeZone: hidden.timeZone,
-            includeS: true,
-            checkIns: [ExportService.exportCheckIn(evening, includeS: true)],
+            includeCustomLabel: true,
+            customLabelName: "Night walk",
+            checkIns: [ExportService.exportCheckIn(evening, includeCustomLabel: true, customLabelName: "Night walk")],
             nightEvents: [],
             daytimeEvents: [],
             medicationDoses: [],
@@ -110,7 +136,78 @@ final class ExportPrivacyTests: XCTestCase {
         let hiddenCSV = String(data: ExportService.csvData(from: hidden), encoding: .utf8) ?? ""
         let shownCSV = String(data: ExportService.csvData(from: shown), encoding: .utf8) ?? ""
         XCTAssertFalse(hiddenCSV.contains(",S,"))
-        XCTAssertTrue(shownCSV.contains(",S,yes,"))
+        XCTAssertFalse(hiddenCSV.contains(",Night walk,"))
+        XCTAssertTrue(shownCSV.contains(",Night walk,yes,"))
+        XCTAssertFalse(shownCSV.contains(",S,yes,"))
+    }
+
+    func testCustomLabelExportUsesTheUsersNameWhenIncludeIsOn() throws {
+        let evening = CheckIn(kind: .evening)
+        evening.customLabelStatus = .yes
+        let omitted = ExportService.exportCheckIn(evening, includeCustomLabel: false, customLabelName: "Night walk")
+        let included = ExportService.exportCheckIn(evening, includeCustomLabel: true, customLabelName: "Night walk")
+
+        XCTAssertNil(omitted.customLabelValue)
+        XCTAssertEqual(included.customLabelName, "Night walk")
+        XCTAssertEqual(included.customLabelValue, "yes")
+
+        let omittedJSON = ExportService.jsonObject(from: HealthLogExport(
+            schemaVersion: TimeFormatting.schemaVersion,
+            exportedAt: "2026-12-21T22:00:00+11:00",
+            timeZone: "Australia/Sydney",
+            includeCustomLabel: false,
+            checkIns: [omitted],
+            nightEvents: [],
+            daytimeEvents: [],
+            medicationDoses: [],
+            workouts: [],
+            dailySteps: []
+        ))
+        let includedJSON = ExportService.jsonObject(from: HealthLogExport(
+            schemaVersion: TimeFormatting.schemaVersion,
+            exportedAt: "2026-12-21T22:00:00+11:00",
+            timeZone: "Australia/Sydney",
+            includeCustomLabel: true,
+            customLabelName: "Night walk",
+            checkIns: [included],
+            nightEvents: [],
+            daytimeEvents: [],
+            medicationDoses: [],
+            workouts: [],
+            dailySteps: []
+        ))
+
+        let omittedCheckIn = try XCTUnwrap((omittedJSON["checkIns"] as? [[String: Any]])?.first)
+        let includedCheckIn = try XCTUnwrap((includedJSON["checkIns"] as? [[String: Any]])?.first)
+        XCTAssertNil(omittedCheckIn["Night walk"])
+        XCTAssertNil(omittedCheckIn["s"])
+        XCTAssertEqual(includedCheckIn["Night walk"] as? String, "yes")
+        XCTAssertNil(includedCheckIn["s"])
+        XCTAssertNil(includedCheckIn["S"])
+    }
+
+    func testEmptyCustomLabelNameOmitsExportEvenWhenIncludeIsOn() {
+        let evening = CheckIn(kind: .evening)
+        evening.customLabelStatus = .yes
+        let exported = ExportService.exportCheckIn(evening, includeCustomLabel: true, customLabelName: "   ")
+        XCTAssertNil(exported.customLabelValue)
+        XCTAssertNil(exported.customLabelName)
+
+        let options = ExportOptions(includeCustomLabel: true, customLabelName: "")
+        XCTAssertFalse(options.includeCustomLabel)
+    }
+
+    func testCustomLabelSettingsDefaultToHiddenAndOmitted() {
+        let suite = "mindnight.tests.customLabel.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.customLabelName, "")
+        XCTAssertFalse(settings.showCustomLabelField)
+        XCTAssertFalse(settings.includeCustomLabelInExport)
+        XCTAssertFalse(settings.isCustomLabelVisible)
+        XCTAssertFalse(settings.shouldIncludeCustomLabelInExport)
+        defaults.removePersistentDomain(forName: suite)
     }
 
     func testSkippedDoseDoesNotExportComputedMilligrams() {

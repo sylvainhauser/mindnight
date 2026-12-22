@@ -25,11 +25,14 @@ final class AppSettings: ObservableObject {
     @Published var eveningReminderEnabled: Bool {
         didSet { defaults.set(eveningReminderEnabled, forKey: Keys.eveningEnabled) }
     }
-    @Published var showSField: Bool {
-        didSet { defaults.set(showSField, forKey: Keys.showSField) }
+    @Published var customLabelName: String {
+        didSet { defaults.set(customLabelName, forKey: Keys.customLabelName) }
     }
-    @Published var includeSInExport: Bool {
-        didSet { defaults.set(includeSInExport, forKey: Keys.includeSInExport) }
+    @Published var showCustomLabelField: Bool {
+        didSet { defaults.set(showCustomLabelField, forKey: Keys.showCustomLabelField) }
+    }
+    @Published var includeCustomLabelInExport: Bool {
+        didSet { defaults.set(includeCustomLabelInExport, forKey: Keys.includeCustomLabelInExport) }
     }
     @Published var lockEnabled: Bool {
         didSet { defaults.set(lockEnabled, forKey: Keys.lockEnabled) }
@@ -67,8 +70,17 @@ final class AppSettings: ObservableObject {
         eveningReminderMinute = defaults.object(forKey: Keys.eveningMinute) as? Int ?? 0
         morningReminderEnabled = defaults.object(forKey: Keys.morningEnabled) as? Bool ?? true
         eveningReminderEnabled = defaults.object(forKey: Keys.eveningEnabled) as? Bool ?? true
-        showSField = defaults.bool(forKey: Keys.showSField)
-        includeSInExport = defaults.bool(forKey: Keys.includeSInExport)
+        customLabelName = CustomLabel.normalizedName(defaults.string(forKey: Keys.customLabelName) ?? "")
+        showCustomLabelField = Self.migratedBool(
+            defaults: defaults,
+            newKey: Keys.showCustomLabelField,
+            legacyKey: Keys.showSField
+        )
+        includeCustomLabelInExport = Self.migratedBool(
+            defaults: defaults,
+            newKey: Keys.includeCustomLabelInExport,
+            legacyKey: Keys.includeSInExport
+        )
         lockEnabled = defaults.object(forKey: Keys.lockEnabled) as? Bool ?? true
         let storedDays = defaults.object(forKey: Keys.importHistoryDays) as? Int ?? 30
         importHistoryDays = max(1, storedDays)
@@ -79,6 +91,26 @@ final class AppSettings: ObservableObject {
         pendingBedtime = defaults.object(forKey: Keys.pendingBedtime) as? Date
         pendingWakeTime = defaults.object(forKey: Keys.pendingWakeTime) as? Date
         medicationStrengthMappings = Self.loadMedicationStrengthMappings(from: defaults)
+        persistMigratedPrivacySettings()
+    }
+
+    var normalizedCustomLabelName: String {
+        CustomLabel.normalizedName(customLabelName)
+    }
+
+    var isCustomLabelVisible: Bool {
+        showCustomLabelField && !normalizedCustomLabelName.isEmpty
+    }
+
+    var shouldIncludeCustomLabelInExport: Bool {
+        includeCustomLabelInExport && !normalizedCustomLabelName.isEmpty
+    }
+
+    func setCustomLabelName(_ raw: String) {
+        customLabelName = CustomLabel.normalizedName(raw)
+        if customLabelName.isEmpty {
+            includeCustomLabelInExport = false
+        }
     }
 
     var morningReminderDate: Date {
@@ -157,6 +189,24 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    private func persistMigratedPrivacySettings() {
+        defaults.set(customLabelName, forKey: Keys.customLabelName)
+        defaults.set(showCustomLabelField, forKey: Keys.showCustomLabelField)
+        defaults.set(includeCustomLabelInExport, forKey: Keys.includeCustomLabelInExport)
+        defaults.removeObject(forKey: Keys.showSField)
+        defaults.removeObject(forKey: Keys.includeSInExport)
+    }
+
+    private static func migratedBool(defaults: UserDefaults, newKey: String, legacyKey: String) -> Bool {
+        if defaults.object(forKey: newKey) != nil {
+            return defaults.bool(forKey: newKey)
+        }
+        if defaults.object(forKey: legacyKey) != nil {
+            return defaults.bool(forKey: legacyKey)
+        }
+        return false
+    }
+
     private func saveMedicationStrengthMappings() {
         if let data = try? JSONEncoder().encode(medicationStrengthMappings) {
             defaults.set(data, forKey: Keys.medicationStrengthMappings)
@@ -182,6 +232,9 @@ final class AppSettings: ObservableObject {
         static let eveningMinute = "eveningReminderMinute"
         static let morningEnabled = "morningReminderEnabled"
         static let eveningEnabled = "eveningReminderEnabled"
+        static let customLabelName = "customLabelName"
+        static let showCustomLabelField = "showCustomLabelField"
+        static let includeCustomLabelInExport = "includeCustomLabelInExport"
         static let showSField = "showSField"
         static let includeSInExport = "includeSInExport"
         static let lockEnabled = "lockEnabled"

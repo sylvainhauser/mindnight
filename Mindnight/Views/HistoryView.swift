@@ -145,8 +145,8 @@ struct HistoryView: View {
 
     private func historySubtitle(for checkIn: CheckIn) -> String {
         var parts = [TimeFormatting.displayDateTime(checkIn.occurredAt)]
-        if checkIn.kind == .evening, settings.showSField, let s = checkIn.sStatus {
-            parts.append("S: \(s.label)")
+        if checkIn.kind == .evening, settings.isCustomLabelVisible, let status = checkIn.customLabelStatus {
+            parts.append("\(settings.normalizedCustomLabelName): \(status.label)")
         }
         return parts.joined(separator: " · ")
     }
