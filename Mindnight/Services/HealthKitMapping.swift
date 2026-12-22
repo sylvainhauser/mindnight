@@ -2,6 +2,26 @@ import Foundation
 import HealthKit
 
 enum HealthKitMapping {
+    /// Types safe to pass to `requestAuthorization` for reading.
+    /// Blood pressure uses systolic/diastolic only — never the correlation type (that aborts).
+    static var authorizableReadTypes: Set<HKObjectType> {
+        [
+            HKObjectType.workoutType(),
+            HKQuantityType(.stepCount),
+            HKQuantityType(.restingHeartRate),
+            HKQuantityType(.heartRateVariabilitySDNN),
+            HKQuantityType(.heartRate),
+            HKQuantityType(.appleExerciseTime),
+            HKQuantityType(.bloodPressureSystolic),
+            HKQuantityType(.bloodPressureDiastolic),
+            HKCategoryType(.sleepAnalysis)
+        ]
+    }
+
+    static func isAuthorizableReadType(_ type: HKObjectType) -> Bool {
+        !(type is HKCorrelationType)
+    }
+
     static func persistConceptIdentifier(_ identifier: HKHealthConceptIdentifier) -> String {
         if let data = try? NSKeyedArchiver.archivedData(withRootObject: identifier, requiringSecureCoding: true) {
             return data.base64EncodedString()

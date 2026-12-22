@@ -19,26 +19,31 @@ final class HealthKitService: ObservableObject {
         HKHealthStore.isHealthDataAvailable()
     }
 
+    /// Types that may be passed to `requestAuthorization`.
+    /// Never include `HKCorrelationType` (for example blood pressure): HealthKit aborts the process
+    /// with "Authorization to read the following types is disallowed".
+    /// Blood pressure is authorised via systolic + diastolic quantity types, then queried as a correlation.
     var sampleReadTypes: Set<HKObjectType> {
-        [
-            HKObjectType.workoutType(),
-            HKQuantityType(.stepCount),
-            HKQuantityType(.restingHeartRate),
-            HKQuantityType(.heartRateVariabilitySDNN),
-            HKQuantityType(.heartRate),
-            HKQuantityType(.appleExerciseTime),
-            HKQuantityType(.bloodPressureSystolic),
-            HKQuantityType(.bloodPressureDiastolic),
-            HKCorrelationType(.bloodPressure),
-            HKCategoryType(.sleepAnalysis)
-        ]
+        HealthKitMapping.authorizableReadTypes
     }
 
     func requestSampleAuthorization() async throws {
         guard isAvailable else {
             throw HealthKitServiceError.unavailable
         }
-        try await store.requestAuthorization(toShare: [], read: sampleReadTypes)
+        // Request each authorizable type on its own so one Swift-level failure cannot block the rest.
+        // Correlation types are excluded; including them aborts before Swift can catch.
+        var lastError: Error?
+        for type in HealthKitMapping.authorizableReadTypes where HealthKitMapping.isAuthorizableReadType(type) {
+            do {
+                try await store.requestAuthorization(toShare: [], read: [type])
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError {
+            throw lastError
+        }
     }
 
     func beginMedicationAccessRequest() async {
@@ -111,6 +116,7 @@ final class HealthKitService: ObservableObject {
             try await importSteps(into: context, start: start, end: end, timeZone: timeZone)
             imported.append("daily steps")
         } catch {
+            try? markStepsUnavailable(into: context, start: start, end: end, timeZone: timeZone, error: error)
             failed.append("daily steps")
         }
 
@@ -118,6 +124,7 @@ final class HealthKitService: ObservableObject {
             try await importRestingHeartRate(into: context, start: start, end: end, timeZone: timeZone)
             imported.append("resting heart rate")
         } catch {
+            try? markRestingHRUnavailable(into: context, start: start, end: end, timeZone: timeZone, error: error)
             failed.append("resting heart rate")
         }
 
@@ -125,6 +132,7 @@ final class HealthKitService: ObservableObject {
             try await importHRV(into: context, start: start, end: end, timeZone: timeZone)
             imported.append("HRV")
         } catch {
+            try? markHRVUnavailable(into: context, start: start, end: end, timeZone: timeZone, error: error)
             failed.append("HRV")
         }
 
@@ -132,6 +140,7 @@ final class HealthKitService: ObservableObject {
             try await importExerciseMinutes(into: context, start: start, end: end, timeZone: timeZone)
             imported.append("exercise minutes")
         } catch {
+            try? markExerciseUnavailable(into: context, start: start, end: end, timeZone: timeZone, error: error)
             failed.append("exercise minutes")
         }
 
@@ -139,6 +148,7 @@ final class HealthKitService: ObservableObject {
             try await importBloodPressure(into: context, start: start, end: end, timeZone: timeZone)
             imported.append("blood pressure")
         } catch {
+            try? markBloodPressureUnavailable(into: context, start: start, end: end, timeZone: timeZone, error: error)
             failed.append("blood pressure")
         }
 
@@ -146,6 +156,7 @@ final class HealthKitService: ObservableObject {
             try await importSleepAnalysis(into: context, start: start, end: end, timeZone: timeZone)
             imported.append("sleep analysis")
         } catch {
+            try? markSleepUnavailable(into: context, start: start, end: end, timeZone: timeZone, error: error)
             failed.append("sleep analysis")
         }
 
@@ -503,7 +514,14 @@ final class HealthKitService: ObservableObject {
     }
 
     private func importBloodPressure(into context: ModelContext, start: Date, end: Date, timeZone: TimeZone) async throws {
-        let samples = try await fetchBloodPressure(start: start, end: end)
+        // Query correlations only after systolic/diastolic auth. Never request correlation auth.
+        let samples: [HKCorrelation]
+        do {
+            samples = try await fetchBloodPressure(start: start, end: end)
+        } catch {
+            try markBloodPressureUnavailable(into: context, start: start, end: end, timeZone: timeZone, error: error)
+            throw error
+        }
         var seen = Set<String>()
         for sample in samples {
             let uuid = sample.uuid.uuidString
@@ -583,6 +601,175 @@ final class HealthKitService: ObservableObject {
         let stored = try context.fetch(FetchDescriptor<SleepAnalysisSample>())
         for sample in stored where sample.startedAt >= start && sample.startedAt <= end && !seen.contains(sample.healthKitUUID) {
             context.delete(sample)
+        }
+    }
+
+    private func localDates(from start: Date, to end: Date, timeZone: TimeZone) -> [String] {
+        let calendar = TimeFormatting.calendar(timeZone: timeZone)
+        var dates: [String] = []
+        var day = calendar.startOfDay(for: start)
+        let lastDay = calendar.startOfDay(for: end)
+        while day <= lastDay {
+            dates.append(TimeFormatting.localDateString(for: day, timeZone: timeZone))
+            day = calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86400)
+        }
+        return dates
+    }
+
+    private func markStepsUnavailable(
+        into context: ModelContext,
+        start: Date,
+        end: Date,
+        timeZone: TimeZone,
+        error: Error
+    ) throws {
+        let availability = HealthKitMapping.availabilityAfterAuthError(error)
+        for localDate in localDates(from: start, to: end, timeZone: timeZone) {
+            if let existing = try fetchSteps(localDate, in: context) {
+                existing.updatedAt = Date()
+                existing.stepCount = nil
+                existing.availability = availability
+            } else {
+                context.insert(DailySteps(localDate: localDate, stepCount: nil, availability: availability, timeZone: timeZone))
+            }
+        }
+    }
+
+    private func markRestingHRUnavailable(
+        into context: ModelContext,
+        start: Date,
+        end: Date,
+        timeZone: TimeZone,
+        error: Error
+    ) throws {
+        let availability = HealthKitMapping.availabilityAfterAuthError(error)
+        for localDate in localDates(from: start, to: end, timeZone: timeZone) {
+            if let existing = try fetchRestingHR(localDate, in: context) {
+                existing.updatedAt = Date()
+                existing.bpm = nil
+                existing.availability = availability
+            } else {
+                context.insert(DailyRestingHeartRate(localDate: localDate, bpm: nil, availability: availability, timeZone: timeZone))
+            }
+        }
+    }
+
+    private func markHRVUnavailable(
+        into context: ModelContext,
+        start: Date,
+        end: Date,
+        timeZone: TimeZone,
+        error: Error
+    ) throws {
+        let availability = HealthKitMapping.availabilityAfterAuthError(error)
+        for localDate in localDates(from: start, to: end, timeZone: timeZone) {
+            if let existing = try fetchHRV(localDate, in: context) {
+                existing.updatedAt = Date()
+                existing.sdnnMilliseconds = nil
+                existing.availability = availability
+            } else {
+                context.insert(DailyHRV(localDate: localDate, sdnnMilliseconds: nil, availability: availability, timeZone: timeZone))
+            }
+        }
+    }
+
+    private func markExerciseUnavailable(
+        into context: ModelContext,
+        start: Date,
+        end: Date,
+        timeZone: TimeZone,
+        error: Error
+    ) throws {
+        let availability = HealthKitMapping.availabilityAfterAuthError(error)
+        for localDate in localDates(from: start, to: end, timeZone: timeZone) {
+            if let existing = try fetchExercise(localDate, in: context) {
+                existing.updatedAt = Date()
+                existing.minutes = nil
+                existing.availability = availability
+            } else {
+                context.insert(DailyExerciseMinutes(localDate: localDate, minutes: nil, availability: availability, timeZone: timeZone))
+            }
+        }
+    }
+
+    private func markBloodPressureUnavailable(
+        into context: ModelContext,
+        start: Date,
+        end: Date,
+        timeZone: TimeZone,
+        error: Error
+    ) throws {
+        let availability = HealthKitMapping.availabilityAfterAuthError(error)
+        for localDate in localDates(from: start, to: end, timeZone: timeZone) {
+            let placeholderID = "mindnight.bp.unavailable.\(localDate)"
+            if let existing = try fetchBloodPressure(placeholderID, in: context) {
+                existing.updatedAt = Date()
+                existing.systolicMMHg = nil
+                existing.diastolicMMHg = nil
+                existing.availability = availability
+                existing.schemaVersion = TimeFormatting.schemaVersion
+            } else {
+                let noonComponents = DateComponents(
+                    calendar: TimeFormatting.calendar(timeZone: timeZone),
+                    timeZone: timeZone,
+                    year: Int(localDate.prefix(4)),
+                    month: Int(localDate.dropFirst(5).prefix(2)),
+                    day: Int(localDate.suffix(2)),
+                    hour: 12
+                )
+                let occurred = TimeFormatting.calendar(timeZone: timeZone).date(from: noonComponents) ?? Date()
+                context.insert(
+                    BloodPressureSample(
+                        healthKitUUID: placeholderID,
+                        occurredAt: occurred,
+                        systolicMMHg: nil,
+                        diastolicMMHg: nil,
+                        availability: availability,
+                        sourceName: nil,
+                        timeZone: timeZone
+                    )
+                )
+            }
+        }
+    }
+
+    private func markSleepUnavailable(
+        into context: ModelContext,
+        start: Date,
+        end: Date,
+        timeZone: TimeZone,
+        error: Error
+    ) throws {
+        let availability = HealthKitMapping.availabilityAfterAuthError(error)
+        for localDate in localDates(from: start, to: end, timeZone: timeZone) {
+            let placeholderID = "mindnight.sleep.unavailable.\(localDate)"
+            if let existing = try fetchSleep(placeholderID, in: context) {
+                existing.updatedAt = Date()
+                existing.valueRaw = "unavailable"
+                existing.availability = availability
+                existing.schemaVersion = TimeFormatting.schemaVersion
+            } else {
+                let noonComponents = DateComponents(
+                    calendar: TimeFormatting.calendar(timeZone: timeZone),
+                    timeZone: timeZone,
+                    year: Int(localDate.prefix(4)),
+                    month: Int(localDate.dropFirst(5).prefix(2)),
+                    day: Int(localDate.suffix(2)),
+                    hour: 12
+                )
+                let occurred = TimeFormatting.calendar(timeZone: timeZone).date(from: noonComponents) ?? Date()
+                context.insert(
+                    SleepAnalysisSample(
+                        healthKitUUID: placeholderID,
+                        startedAt: occurred,
+                        endedAt: occurred,
+                        valueRaw: "unavailable",
+                        availability: availability,
+                        sourceName: nil,
+                        timeZone: timeZone
+                    )
+                )
+            }
         }
     }
 

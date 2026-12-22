@@ -134,13 +134,13 @@ struct HomeView: View {
             }
         }
         .task { @MainActor in
-            if settings.healthAccessRequested {
-                await health.importRecent(
-                    into: modelContext,
-                    days: settings.importHistoryDays,
-                    settings: settings
-                )
-            }
+            guard settings.healthAccessRequested else { return }
+            // importRecent never throws; HealthKit failures are recorded as denied/unavailable.
+            await health.importRecent(
+                into: modelContext,
+                days: settings.importHistoryDays,
+                settings: settings
+            )
         }
     }
 

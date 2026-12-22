@@ -45,6 +45,14 @@ final class TimeAndHealthMappingTests: XCTestCase {
         XCTAssertNotEqual(HealthKitMapping.unitString(.count()), "mg")
     }
 
+    func testBloodPressureCorrelationIsNotInAuthorizableReadTypes() {
+        let types = HealthKitMapping.authorizableReadTypes
+        XCTAssertFalse(types.contains(where: { $0 is HKCorrelationType }))
+        XCTAssertFalse(HealthKitMapping.isAuthorizableReadType(HKCorrelationType(.bloodPressure)))
+        XCTAssertTrue(types.contains(HKQuantityType(.bloodPressureSystolic)))
+        XCTAssertTrue(types.contains(HKQuantityType(.bloodPressureDiastolic)))
+    }
+
     func testArtigeSuggestionIsPrefillOnlyAndNotUniversalDefault() {
         let suggestion = MedicationStrengthSuggestions.artigeSuggestion(
             conceptIdentifier: "c1",
