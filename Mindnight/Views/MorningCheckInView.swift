@@ -6,6 +6,7 @@ struct MorningCheckInView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var settings: AppSettings
     @Query(sort: \CheckIn.occurredAt, order: .reverse) private var checkIns: [CheckIn]
     @Query(sort: \NightEvent.occurredAt, order: .reverse) private var nightEvents: [NightEvent]
 
@@ -15,11 +16,7 @@ struct MorningCheckInView: View {
     @State private var hasWakeTime = false
     @State private var didSeedBedtime = false
     @State private var awakeningChoice: Int? = nil
-    @State private var exactAwakenings = 4
-    @State private var useExactAwakenings = false
-    @State private var minutesChoice: Int? = nil
-    @State private var customMinutes = 45
-    @State private var useCustomMinutes = false
+    @State private var minutesAwake = 0
     @State private var sleepQuality: Int?
     @State private var morningEnergy: Int?
     @State private var selectedThoughts: Set<String> = []
@@ -40,13 +37,7 @@ struct MorningCheckInView: View {
             }
 
             Section("Awakenings") {
-                chipRow(options: [("0", 0), ("1", 1), ("2", 2), ("3+", 3)], selection: $awakeningChoice) {
-                    useExactAwakenings = false
-                }
-                Toggle("Enter exact number", isOn: $useExactAwakenings)
-                if useExactAwakenings {
-                    Stepper("Awakenings: \(exactAwakenings)", value: $exactAwakenings, in: 0...20)
-                }
+                chipRow(options: [("0", 0), ("1", 1), ("2", 2), ("3+", 3)], selection: $awakeningChoice)
                 if nightAwakeningCount > 0 {
                     Text("Night log recorded \(nightAwakeningCount) awakening\(nightAwakeningCount == 1 ? "" : "s"). Confirm or correct.")
                         .font(.footnote)
@@ -55,13 +46,34 @@ struct MorningCheckInView: View {
             }
 
             Section("Minutes awake overnight") {
-                chipRow(options: [("0", 0), ("15", 15), ("30", 30), ("60", 60), ("90", 90), ("120+", 120)], selection: $minutesChoice) {
-                    useCustomMinutes = false
+                HStack {
+                    Button {
+                        minutesAwake = max(0, minutesAwake - 15)
+                    } label: {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(MindnightTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Decrease by 15 minutes")
+
+                    Spacer()
+                    Text("\(minutesAwake) min")
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                    Spacer()
+
+                    Button {
+                        minutesAwake = min(600, minutesAwake + 15)
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(MindnightTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Increase by 15 minutes")
                 }
-                Toggle("Custom minutes", isOn: $useCustomMinutes)
-                if useCustomMinutes {
-                    Stepper("Minutes: \(customMinutes)", value: $customMinutes, in: 0...600, step: 5)
-                }
+                .padding(.vertical, 4)
             }
 
             Section {
@@ -75,13 +87,14 @@ struct MorningCheckInView: View {
             }
 
             Section {
-                Button("Save morning check-in") { save() }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                PrimarySaveButton(title: "Save morning check-in", action: save)
                 if existingID != nil {
                     Button("Delete morning check-in", role: .destructive, action: deleteExisting)
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .mindnightScreen()
         .navigationTitle("Morning")
         .onAppear(perform: load)
     }
@@ -116,27 +129,19 @@ struct MorningCheckInView: View {
         return nightEvents.filter { $0.localDate == today }.count
     }
 
-    private func chipRow(options: [(String, Int)], selection: Binding<Int?>, onPick: @escaping () -> Void) -> some View {
+    private func chipRow(options: [(String, Int)], selection: Binding<Int?>) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
                 ForEach(options, id: \.1) { option in
-                    ChipToggle(title: option.0, selected: selection.wrappedValue == option.1 && !useExactIfNeeded(selection)) {
+                    ChipToggle(title: option.0, selected: selection.wrappedValue == option.1) {
                         selection.wrappedValue = option.1
-                        onPick()
                     }
                 }
                 ChipToggle(title: "Skip", selected: selection.wrappedValue == nil) {
                     selection.wrappedValue = nil
-                    onPick()
                 }
             }
         }
-    }
-
-    private func useExactIfNeeded(_ selection: Binding<Int?>) -> Bool {
-        if selection.wrappedValue == awakeningChoice { return useExactAwakenings }
-        if selection.wrappedValue == minutesChoice { return useCustomMinutes }
-        return false
     }
 
     private func load() {
@@ -153,18 +158,8 @@ struct MorningCheckInView: View {
                 wakeTime = wake
                 hasWakeTime = true
             }
-            if existing.awakeningCountIsExact, let count = existing.awakeningCount {
-                useExactAwakenings = true
-                exactAwakenings = count
-            } else {
-                awakeningChoice = existing.awakeningCount
-            }
-            if existing.minutesAwakeIsCustom, let minutes = existing.minutesAwake {
-                useCustomMinutes = true
-                customMinutes = minutes
-            } else {
-                minutesChoice = existing.minutesAwake
-            }
+            awakeningChoice = existing.awakeningCount.map { min($0, 3) }
+            minutesAwake = existing.minutesAwake ?? 0
             sleepQuality = existing.sleepQuality
             morningEnergy = existing.morningEnergy
             note = existing.morningNote ?? ""
@@ -172,22 +167,32 @@ struct MorningCheckInView: View {
             return
         }
 
-        // New morning check-in: keep bedtime and wake-up unknown unless evening suggested a bedtime.
         hasBedtime = false
         hasWakeTime = false
         didSeedBedtime = false
-        if let evening = checkIns.first(where: { $0.kind == .evening }),
-           let suggested = evening.suggestedBedtime {
+        minutesAwake = 0
+
+        if let pendingBedtime = settings.pendingBedtime {
+            bedtime = pendingBedtime
+            hasBedtime = true
+            didSeedBedtime = true
+        } else if let evening = checkIns.first(where: { $0.kind == .evening }),
+                  let suggested = evening.suggestedBedtime {
             bedtime = suggested
             hasBedtime = true
             didSeedBedtime = true
         }
+
+        if let pendingWake = settings.pendingWakeTime {
+            wakeTime = pendingWake
+            hasWakeTime = true
+        }
+
         if nightAwakeningCount > 0 {
             awakeningChoice = min(nightAwakeningCount, 3)
         }
     }
 
-    /// Used only when the person turns Bedtime known on without an evening prefill.
     private func defaultBedtimeSuggestion() -> Date {
         let calendar = TimeFormatting.calendar()
         let startOfToday = calendar.startOfDay(for: Date())
@@ -207,20 +212,10 @@ struct MorningCheckInView: View {
         record.occurredAt = Date()
         record.bedtime = hasBedtime ? bedtime : nil
         record.wakeTime = hasWakeTime ? wakeTime : nil
-        if useExactAwakenings {
-            record.awakeningCount = exactAwakenings
-            record.awakeningCountIsExact = true
-        } else {
-            record.awakeningCount = awakeningChoice
-            record.awakeningCountIsExact = false
-        }
-        if useCustomMinutes {
-            record.minutesAwake = customMinutes
-            record.minutesAwakeIsCustom = true
-        } else {
-            record.minutesAwake = minutesChoice
-            record.minutesAwakeIsCustom = false
-        }
+        record.awakeningCount = awakeningChoice
+        record.awakeningCountIsExact = false
+        record.minutesAwake = minutesAwake
+        record.minutesAwakeIsCustom = true
         record.sleepQuality = sleepQuality
         record.morningEnergy = morningEnergy
         let thoughtText = selectedThoughts.sorted().joined(separator: ", ")
@@ -230,6 +225,7 @@ struct MorningCheckInView: View {
         record.morningNote = combined.isEmpty ? nil : combined
         record.touch()
         try? modelContext.save()
+        settings.clearPendingSleepTimes()
         dismiss()
     }
 

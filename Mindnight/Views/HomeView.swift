@@ -10,6 +10,7 @@ struct HomeView: View {
     @Query(sort: \DaytimeEvent.occurredAt, order: .reverse) private var daytimeEvents: [DaytimeEvent]
 
     @State private var path = NavigationPath()
+    @State private var quickStatus: String?
 
     private var today: String {
         TimeFormatting.localDateString(for: Date())
@@ -26,6 +27,32 @@ struct HomeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(.top, 8)
+
+                    LargeActionButton(
+                        title: "Sleep",
+                        subtitle: settings.pendingBedtime.map { "Bedtime \(TimeFormatting.displayTime($0))" } ?? "Records bedtime now",
+                        systemImage: "bed.double.fill",
+                        completed: settings.pendingBedtime != nil
+                    ) {
+                        settings.recordSleepNow()
+                        quickStatus = "Bedtime saved for the next morning check-in."
+                    }
+
+                    LargeActionButton(
+                        title: "Wake up",
+                        subtitle: settings.pendingWakeTime.map { "Wake \(TimeFormatting.displayTime($0))" } ?? "Records wake time now",
+                        systemImage: "sun.horizon.fill",
+                        completed: settings.pendingWakeTime != nil
+                    ) {
+                        settings.recordWakeNow()
+                        quickStatus = "Wake time saved for the next morning check-in."
+                    }
+
+                    if let quickStatus {
+                        Text(quickStatus)
+                            .font(.footnote)
+                            .foregroundStyle(MindnightTheme.accent)
+                    }
 
                     LargeActionButton(
                         title: "Morning check-in",

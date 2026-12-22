@@ -75,7 +75,7 @@ struct SettingsView: View {
             }
 
             Section("Folder export") {
-                Text("Choose a folder such as iCloud Drive/TDH. Mindnight writes health_log.json and health_log.csv there.")
+                Text("Choose a parent folder such as iCloud Drive. Mindnight creates a Midnight folder there and writes health_log.json and health_log.csv inside it.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button(settings.folderBookmark == nil ? "Choose folder" : "Choose a different folder") {

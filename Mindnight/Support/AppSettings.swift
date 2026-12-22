@@ -49,6 +49,12 @@ final class AppSettings: ObservableObject {
     @Published var healthAccessRequested: Bool {
         didSet { defaults.set(healthAccessRequested, forKey: Keys.healthAccessRequested) }
     }
+    @Published var pendingBedtime: Date? {
+        didSet { defaults.set(pendingBedtime, forKey: Keys.pendingBedtime) }
+    }
+    @Published var pendingWakeTime: Date? {
+        didSet { defaults.set(pendingWakeTime, forKey: Keys.pendingWakeTime) }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -67,6 +73,8 @@ final class AppSettings: ObservableObject {
         lastFolderExportAt = defaults.object(forKey: Keys.lastFolderExportAt) as? Date
         folderBookmark = defaults.data(forKey: Keys.folderBookmark)
         healthAccessRequested = defaults.bool(forKey: Keys.healthAccessRequested)
+        pendingBedtime = defaults.object(forKey: Keys.pendingBedtime) as? Date
+        pendingWakeTime = defaults.object(forKey: Keys.pendingWakeTime) as? Date
     }
 
     var morningReminderDate: Date {
@@ -85,6 +93,19 @@ final class AppSettings: ObservableObject {
             eveningReminderHour = parts.hour ?? 22
             eveningReminderMinute = parts.minute ?? 0
         }
+    }
+
+    func recordSleepNow() {
+        pendingBedtime = Date()
+    }
+
+    func recordWakeNow() {
+        pendingWakeTime = Date()
+    }
+
+    func clearPendingSleepTimes() {
+        pendingBedtime = nil
+        pendingWakeTime = nil
     }
 
     private func date(hour: Int, minute: Int) -> Date {
@@ -106,5 +127,7 @@ final class AppSettings: ObservableObject {
         static let lastFolderExportAt = "lastFolderExportAt"
         static let folderBookmark = "folderBookmark"
         static let healthAccessRequested = "healthAccessRequested"
+        static let pendingBedtime = "pendingBedtime"
+        static let pendingWakeTime = "pendingWakeTime"
     }
 }

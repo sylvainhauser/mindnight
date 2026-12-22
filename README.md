@@ -52,7 +52,7 @@ If Run fails, read the red error in Xcode. Common causes are: no Team selected, 
 1. Unlock with Face ID or the device passcode.
 2. Allow notifications if you want the 7:00 am and 10:00 pm reminders. You can change the times in **Settings**.
 3. In Mindnight **Settings**, tap **Allow workouts and steps**, then **Choose medications to share**. Apple Health will ask which data to share.
-4. Optional: in **Settings**, choose a folder such as **iCloud Drive → TDH** for the full export. Manual share also works without a folder.
+4. Optional: in **Settings**, choose a parent folder such as **iCloud Drive**. Mindnight creates a **Midnight** folder there for the full export. Manual share also works without a folder.
 
 S stays hidden unless you turn on **Show S on the evening check-in**. Export leaves S out unless you also turn on **Include S in export**.
 

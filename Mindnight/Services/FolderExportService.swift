@@ -10,7 +10,7 @@ enum FolderExportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noFolder:
-            return "Choose a folder first. iCloud Drive/TDH is the intended place."
+            return "Choose a folder first. Mindnight creates a Midnight folder there for exports."
         case .staleBookmark:
             return "The saved folder is no longer available. Choose it again."
         case .accessDenied:
@@ -55,11 +55,21 @@ enum FolderExportService {
 
         let options = ExportOptions(includeS: settings.includeSInExport, timeZone: .current)
         let package = try ExportService.build(from: context, options: options)
-        try writeAtomically(package.json, named: "health_log.json", in: folder)
-        try writeAtomically(package.csv, named: "health_log.csv", in: folder)
-        try writeAtomically(package.metadata, named: "export_metadata.json", in: folder)
+        let exportFolder = try midnightDirectory(in: folder)
+        try writeAtomically(package.json, named: "health_log.json", in: exportFolder)
+        try writeAtomically(package.csv, named: "health_log.csv", in: exportFolder)
+        try writeAtomically(package.metadata, named: "export_metadata.json", in: exportFolder)
         settings.lastFolderExportAt = Date()
         settings.lastExportAt = Date()
+    }
+
+    private static func midnightDirectory(in folder: URL) throws -> URL {
+        if folder.lastPathComponent.caseInsensitiveCompare(MindnightTheme.midnightFolderName) == .orderedSame {
+            return folder
+        }
+        let midnight = folder.appendingPathComponent(MindnightTheme.midnightFolderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: midnight, withIntermediateDirectories: true)
+        return midnight
     }
 
     private static func writeAtomically(_ data: Foundation.Data, named name: String, in folder: URL) throws {

@@ -16,6 +16,7 @@ struct MindnightApp: App {
                 .environmentObject(settings)
                 .environmentObject(lock)
                 .environmentObject(health)
+                .tint(MindnightTheme.accent)
         }
         .modelContainer(container)
     }

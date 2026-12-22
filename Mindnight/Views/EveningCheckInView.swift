@@ -56,13 +56,14 @@ struct EveningCheckInView: View {
             }
 
             Section {
-                Button("Save evening check-in") { save() }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                PrimarySaveButton(title: "Save evening check-in", action: save)
                 if existingID != nil {
                     Button("Delete evening check-in", role: .destructive, action: deleteExisting)
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .mindnightScreen()
         .navigationTitle("Evening")
         .onAppear(perform: load)
     }

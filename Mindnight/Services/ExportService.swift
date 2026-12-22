@@ -97,7 +97,7 @@ enum ExportService {
             mentalRestlessness: scale(checkIn.mentalRestlessness, name: "mentalRestlessness"),
             physicalFatigue: scale(checkIn.physicalFatigue, name: "physicalFatigue"),
             mood: scale(checkIn.mood, name: "mood"),
-            workStress: workStressExport(checkIn.workStress),
+            workStress: checkIn.kind == .evening ? workStressExport(checkIn.workStress) : nil,
             eveningNote: emptyToNil(checkIn.eveningNote),
             suggestedBedtime: checkIn.suggestedBedtime.map { stamp($0, timeZone: checkIn.timeZoneIdentifier) },
             s: nil

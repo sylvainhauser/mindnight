@@ -1,9 +1,25 @@
 import SwiftUI
 
 struct ScreenBackground: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     func body(content: Content) -> some View {
         content
-            .background(Color(.systemGroupedBackground))
+            .background {
+                if colorScheme == .dark {
+                    MindnightTheme.screenBackground
+                } else {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.90, green: 0.93, blue: 0.98),
+                            Color(red: 0.84, green: 0.89, blue: 0.96)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .ignoresSafeArea()
+                }
+            }
     }
 }
 
@@ -20,11 +36,14 @@ struct LargeActionButton: View {
     var completed: Bool = false
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 16) {
                 Image(systemName: systemImage)
                     .font(.title2)
+                    .foregroundStyle(MindnightTheme.accent)
                     .frame(width: 36)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
@@ -36,14 +55,17 @@ struct LargeActionButton: View {
                 Spacer()
                 if completed {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(MindnightTheme.accent)
                         .accessibilityLabel("Done")
                 }
             }
             .padding(.vertical, 14)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(
+                colorScheme == .dark ? MindnightTheme.softCard : Color.white.opacity(0.88),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -66,8 +88,12 @@ struct ScalePicker: View {
                     } label: {
                         Text("\(score)")
                             .font(.title3.weight(.semibold))
+                            .foregroundStyle(value == score ? MindnightTheme.selectedForeground : .primary)
                             .frame(maxWidth: .infinity, minHeight: 52)
-                            .background(value == score ? Color.accentColor.opacity(0.25) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(
+                                value == score ? MindnightTheme.selectedFill : Color(.tertiarySystemFill),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(title) \(score)")
@@ -98,11 +124,15 @@ struct ChipToggle: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.body)
+                .font(.body.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? MindnightTheme.selectedForeground : .primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(minHeight: 44)
-                .background(selected ? Color.accentColor.opacity(0.25) : Color(.tertiarySystemFill), in: Capsule())
+                .background(
+                    selected ? MindnightTheme.selectedFill : Color(.tertiarySystemFill),
+                    in: Capsule()
+                )
         }
         .buttonStyle(.plain)
     }
@@ -123,13 +153,29 @@ struct OptionalNoteField: View {
     }
 }
 
+struct PrimarySaveButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(MindnightTheme.accent)
+    }
+}
+
 struct PrivacyCover: View {
     var body: some View {
         ZStack {
-            Color(.systemBackground).ignoresSafeArea()
+            MindnightTheme.screenBackground
             VStack(spacing: 12) {
                 Image(systemName: "moon.stars")
                     .font(.largeTitle)
+                    .foregroundStyle(MindnightTheme.accent)
                 Text("Mindnight")
                     .font(.title2.weight(.semibold))
             }

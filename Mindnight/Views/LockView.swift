@@ -29,6 +29,7 @@ struct LockView: View {
             Spacer()
         }
         .padding()
+        .mindnightScreen()
         .task {
             await lock.unlock()
         }

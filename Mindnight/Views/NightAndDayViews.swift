@@ -45,7 +45,7 @@ struct NightEventView: View {
                 }
 
                 Section {
-                    Button("Save") { save() }
+                    PrimarySaveButton(title: "Save", action: save)
                     Button("Delete awakening", role: .destructive) {
                         modelContext.delete(event)
                         try? modelContext.save()
@@ -56,6 +56,8 @@ struct NightEventView: View {
                 Text("This awakening is no longer available.")
             }
         }
+        .scrollContentBackground(.hidden)
+        .mindnightScreen()
         .navigationTitle("Night awakening")
         .onAppear(perform: load)
     }
@@ -116,13 +118,14 @@ struct DaytimeEventView: View {
                 OptionalNoteField(title: "Optional note", text: $note)
             }
             Section {
-                Button("Save daytime event") { save() }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                PrimarySaveButton(title: "Save daytime event", action: save)
                 if existingID != nil {
                     Button("Delete event", role: .destructive, action: deleteExisting)
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .mindnightScreen()
         .navigationTitle("Daytime")
         .onAppear(perform: load)
     }
