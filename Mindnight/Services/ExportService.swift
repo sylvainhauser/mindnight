@@ -2,20 +2,23 @@ import Foundation
 import SwiftData
 
 struct ExportOptions {
-    var includeS: Bool
+    var includeCustomLabel: Bool
+    var customLabelName: String
     var startDate: Date?
     var endDate: Date?
     var timeZone: TimeZone
     var strengthMappings: [MedicationStrengthMapping]
 
     init(
-        includeS: Bool = false,
+        includeCustomLabel: Bool = false,
+        customLabelName: String = "",
         startDate: Date? = nil,
         endDate: Date? = nil,
         timeZone: TimeZone = .current,
         strengthMappings: [MedicationStrengthMapping] = []
     ) {
-        self.includeS = includeS
+        self.customLabelName = CustomLabel.normalizedName(customLabelName)
+        self.includeCustomLabel = includeCustomLabel && !self.customLabelName.isEmpty
         self.startDate = startDate
         self.endDate = endDate
         self.timeZone = timeZone
@@ -39,7 +42,7 @@ enum ExportService {
             "schemaVersion": TimeFormatting.schemaVersion,
             "exportedAt": TimeFormatting.iso8601WithOffset(for: Date(), timeZone: options.timeZone),
             "timeZone": options.timeZone.identifier,
-            "includeS": options.includeS,
+            "includeCustomLabel": options.includeCustomLabel,
             "rangeStart": jsonValue(options.startDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
             "rangeEnd": jsonValue(options.endDate.map { TimeFormatting.iso8601WithOffset(for: $0, timeZone: options.timeZone) }),
             "files": ["health_log.json", "health_log.csv"]
@@ -87,8 +90,11 @@ enum ExportService {
             schemaVersion: TimeFormatting.schemaVersion,
             exportedAt: TimeFormatting.iso8601WithOffset(for: Date(), timeZone: options.timeZone),
             timeZone: options.timeZone.identifier,
-            includeS: options.includeS,
-            checkIns: checkIns.filter { inRange($0.occurredAt, options: options) }.map { exportCheckIn($0, includeS: options.includeS) },
+            includeCustomLabel: options.includeCustomLabel,
+            customLabelName: options.includeCustomLabel ? options.customLabelName : "",
+            checkIns: checkIns.filter { inRange($0.occurredAt, options: options) }.map {
+                exportCheckIn($0, includeCustomLabel: options.includeCustomLabel, customLabelName: options.customLabelName)
+            },
             nightEvents: nights.filter { inRange($0.occurredAt, options: options) }.map(exportNight),
             daytimeEvents: days.filter { inRange($0.occurredAt, options: options) }.map(exportDay),
             medicationDoses: uniqueDoses.filter { inRange($0.occurredAt, options: options) }.map { exportDose($0, mapping: mappingByConcept[$0.conceptIdentifier]) },
@@ -102,7 +108,7 @@ enum ExportService {
         )
     }
 
-    static func exportCheckIn(_ checkIn: CheckIn, includeS: Bool) -> CheckInExport {
+    static func exportCheckIn(_ checkIn: CheckIn, includeCustomLabel: Bool, customLabelName: String = "") -> CheckInExport {
         var record = CheckInExport(
             id: checkIn.id.uuidString,
             kind: checkIn.kind.rawValue,
@@ -131,10 +137,13 @@ enum ExportService {
             alcohol: checkIn.kind == .evening ? alcoholExport(checkIn) : nil,
             eveningNote: emptyToNil(checkIn.eveningNote),
             suggestedBedtime: checkIn.suggestedBedtime.map { stamp($0, timeZone: checkIn.timeZoneIdentifier) },
-            s: nil
+            customLabelName: nil,
+            customLabelValue: nil
         )
-        if includeS, checkIn.kind == .evening {
-            record.s = checkIn.sStatus?.rawValue ?? OptionalYesNo.notRecorded.rawValue
+        let exportName = CustomLabel.normalizedName(customLabelName)
+        if includeCustomLabel, !exportName.isEmpty, checkIn.kind == .evening {
+            record.customLabelName = exportName
+            record.customLabelValue = checkIn.customLabelStatus?.rawValue ?? OptionalYesNo.notRecorded.rawValue
         }
         return record
     }
@@ -340,8 +349,11 @@ enum ExportService {
             if let alcohol = checkIn.alcohol {
                 appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "alcohol", value: alcohol.status, unit: alcohol.standardDrinks.map { String($0) } ?? "", source: checkIn.source)
             }
-            if payload.includeS, let s = checkIn.s {
-                appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "S", value: s, unit: "", source: checkIn.source)
+            if payload.includeCustomLabel,
+               let field = checkIn.customLabelName,
+               !field.isEmpty,
+               let value = checkIn.customLabelValue {
+                appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: field, value: value, unit: "", source: checkIn.source)
             }
             appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "eveningNote", value: checkIn.eveningNote, source: checkIn.source)
         }
@@ -444,7 +456,8 @@ enum ExportService {
             "schemaVersion": payload.schemaVersion,
             "exportedAt": payload.exportedAt,
             "timeZone": payload.timeZone,
-            "includeS": payload.includeS,
+            "includeCustomLabel": payload.includeCustomLabel,
+            "customLabelName": payload.includeCustomLabel ? payload.customLabelName : NSNull(),
             "checkIns": payload.checkIns.map(jsonObject(from:)),
             "nightEvents": payload.nightEvents.map(jsonObject(from:)),
             "daytimeEvents": payload.daytimeEvents.map(jsonObject(from:)),
@@ -489,8 +502,8 @@ enum ExportService {
             "eveningNote": jsonValue(checkIn.eveningNote),
             "suggestedBedtime": jsonValue(checkIn.suggestedBedtime)
         ]
-        if let s = checkIn.s {
-            object["s"] = s
+        if let name = checkIn.customLabelName, !name.isEmpty, let value = checkIn.customLabelValue {
+            object[name] = value
         }
         return object
     }
@@ -757,7 +770,8 @@ struct HealthLogExport: Codable, Equatable {
     var schemaVersion: Int
     var exportedAt: String
     var timeZone: String
-    var includeS: Bool
+    var includeCustomLabel: Bool
+    var customLabelName: String = ""
     var checkIns: [CheckInExport]
     var nightEvents: [NightEventExport]
     var daytimeEvents: [DaytimeEventExport]
@@ -799,7 +813,8 @@ struct CheckInExport: Codable, Equatable {
     var alcohol: AlcoholExport?
     var eveningNote: String?
     var suggestedBedtime: String?
-    var s: String?
+    var customLabelName: String?
+    var customLabelValue: String?
 }
 
 struct ScaleExport: Codable, Equatable {
@@ -968,7 +983,7 @@ struct ExportMetadata: Codable, Equatable {
     var schemaVersion: Int
     var exportedAt: String
     var timeZone: String
-    var includeS: Bool
+    var includeCustomLabel: Bool
     var rangeStart: String?
     var rangeEnd: String?
     var files: [String]

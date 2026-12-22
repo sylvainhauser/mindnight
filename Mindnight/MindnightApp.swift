@@ -66,6 +66,7 @@ struct RootView: View {
         }
         .onAppear {
             lock.lockIfNeeded(enabled: settings.lockEnabled)
+            try? CustomLabel.migrateStoredValues(in: container.mainContext)
             Task { @MainActor in
                 await ReminderService.reschedule(using: settings)
             }

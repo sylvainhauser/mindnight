@@ -54,7 +54,8 @@ enum FolderExportService {
         guard accessed || folder.isFileURL else { throw FolderExportError.accessDenied }
 
         let options = ExportOptions(
-            includeS: settings.includeSInExport,
+            includeCustomLabel: settings.shouldIncludeCustomLabelInExport,
+            customLabelName: settings.normalizedCustomLabelName,
             timeZone: .current,
             strengthMappings: settings.medicationStrengthMappings
         )

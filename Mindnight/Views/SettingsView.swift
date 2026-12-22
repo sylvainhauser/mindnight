@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var statusMessage: String?
     @State private var confirmDelete = false
     @State private var isExporting = false
+    @State private var customLabelDraft = ""
 
     var body: some View {
         Form {
@@ -23,16 +24,38 @@ struct SettingsView: View {
                 DatePicker("Morning time", selection: morningTime, displayedComponents: .hourAndMinute)
                 Toggle("Evening reminder", isOn: $settings.eveningReminderEnabled)
                 DatePicker("Evening time", selection: eveningTime, displayedComponents: .hourAndMinute)
-                Text("Reminders stay generic. They never mention S or health details.")
+                Text("Reminders stay generic. They never mention the custom label or health details.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
 
             Section("Privacy") {
                 Toggle("Lock with Face ID or passcode", isOn: $settings.lockEnabled)
-                Toggle("Show S on the evening check-in", isOn: $settings.showSField)
-                Toggle("Include S in export", isOn: $settings.includeSInExport)
-                Text("S stays hidden unless you turn it on. Export leaves S out unless you include it here.")
+            }
+
+            Section("Custom label") {
+                TextField("Label name", text: $customLabelDraft)
+                    .textInputAutocapitalization(.sentences)
+                    .onChange(of: customLabelDraft) { _, value in
+                        let capped = CustomLabel.cappedTyping(value)
+                        if capped != value {
+                            customLabelDraft = capped
+                            return
+                        }
+                        settings.customLabelName = capped
+                        if CustomLabel.normalizedName(capped).isEmpty {
+                            settings.includeCustomLabelInExport = false
+                        }
+                    }
+                    .onSubmit(commitCustomLabelName)
+                Text("Up to \(CustomLabel.maxNameLength) characters. Leave the name empty to hide the field.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Toggle("Show on the evening check-in", isOn: $settings.showCustomLabelField)
+                    .disabled(CustomLabel.normalizedName(customLabelDraft).isEmpty)
+                Toggle("Include in export", isOn: $settings.includeCustomLabelInExport)
+                    .disabled(CustomLabel.normalizedName(customLabelDraft).isEmpty || !settings.showCustomLabelField)
+                Text("The custom label stays hidden unless you name it and turn it on. Export leaves it out unless you include it here.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -134,14 +157,16 @@ struct SettingsView: View {
         .onChange(of: settings.morningReminderMinute) { _, _ in refreshReminders() }
         .onChange(of: settings.eveningReminderHour) { _, _ in refreshReminders() }
         .onChange(of: settings.eveningReminderMinute) { _, _ in refreshReminders() }
-        .onChange(of: settings.showSField) { _, shown in
-            if !shown { settings.includeSInExport = false }
+        .onChange(of: settings.showCustomLabelField) { _, shown in
+            if !shown { settings.includeCustomLabelInExport = false }
         }
         .onAppear {
+            customLabelDraft = settings.customLabelName
             for medication in medications {
                 settings.ensureStrengthSuggestion(for: medication)
             }
         }
+        .onDisappear(perform: commitCustomLabelName)
         .sheet(isPresented: $showShare) {
             ActivityView(items: shareItems)
         }
@@ -214,6 +239,11 @@ struct SettingsView: View {
         )
     }
 
+    private func commitCustomLabelName() {
+        settings.setCustomLabelName(customLabelDraft)
+        customLabelDraft = settings.customLabelName
+    }
+
     private func refreshReminders() {
         Task { @MainActor in
             _ = await ReminderService.requestPermission()
@@ -248,7 +278,8 @@ struct SettingsView: View {
                 )
                 let range = exportRange.dates()
                 let options = ExportOptions(
-                    includeS: settings.includeSInExport,
+                    includeCustomLabel: settings.shouldIncludeCustomLabelInExport,
+                    customLabelName: settings.normalizedCustomLabelName,
                     startDate: range.start,
                     endDate: range.end,
                     timeZone: .current,

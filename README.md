@@ -55,7 +55,7 @@ If Run fails, read the red error in Xcode. Common causes are: no Team selected, 
 4. If a medication strength suggestion appears (for example Artige 10 mg per tablet), confirm it in **Settings** before export uses computed milligrams.
 5. Optional: in **Settings**, choose a parent folder such as **iCloud Drive**. Mindnight creates a **Midnight** folder there for the full export. Manual share also works without a folder.
 
-S stays hidden unless you turn on **Show S on the evening check-in**. Export leaves S out unless you also turn on **Include S in export**.
+You can name one optional custom label in **Settings** (up to 24 characters). Leave the name empty to hide the field. The field stays hidden unless you turn on **Show on the evening check-in**. Export leaves it out unless you also turn on **Include in export**. When included, export uses your label as the field name.
 
 ## What the app does
 
@@ -90,7 +90,7 @@ Until those checks are done on the phone, treat Health import and device install
 
 ## Tests
 
-On the Mac, in Xcode, choose **Product → Test**. The tests use made-up sample values only. They check export privacy for S, time-zone stamps, medication status mapping, and step totals that are missing versus zero.
+On the Mac, in Xcode, choose **Product → Test**. The tests use made-up sample values only. They check export privacy for the custom label, time-zone stamps, medication status mapping, and step totals that are missing versus zero.
 
 ## Privacy
 

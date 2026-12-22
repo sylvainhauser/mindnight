@@ -19,7 +19,7 @@ struct EveningCheckInView: View {
     @State private var adhdBenefit: ADHDMedicationBenefit = .notRecorded
     @State private var alcoholNotRecorded = true
     @State private var alcoholDrinks: Double = 0
-    @State private var sStatus: OptionalYesNo = .notRecorded
+    @State private var customLabelStatus: OptionalYesNo = .notRecorded
     @State private var note = ""
     @State private var loaded = false
 
@@ -100,15 +100,15 @@ struct EveningCheckInView: View {
                 }
             }
 
-            if settings.showSField {
-                Section("S") {
+            if settings.isCustomLabelVisible {
+                Section(settings.normalizedCustomLabelName) {
                     Text("Optional. Not recorded is kept separate from No.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     HStack {
                         ForEach(OptionalYesNo.allCases) { option in
-                            ChipToggle(title: option.label, selected: sStatus == option) {
-                                sStatus = option
+                            ChipToggle(title: option.label, selected: customLabelStatus == option) {
+                                customLabelStatus = option
                             }
                         }
                     }
@@ -177,7 +177,7 @@ struct EveningCheckInView: View {
         } else {
             alcoholNotRecorded = true
         }
-        sStatus = existing.sStatus ?? .notRecorded
+        customLabelStatus = existing.customLabelStatus ?? .notRecorded
         note = existing.eveningNote ?? ""
     }
 
@@ -205,8 +205,8 @@ struct EveningCheckInView: View {
             record.alcoholStatus = .recorded
             record.alcoholStandardDrinks = alcoholDrinks
         }
-        if settings.showSField {
-            record.sStatus = sStatus
+        if settings.isCustomLabelVisible {
+            record.customLabelStatus = customLabelStatus
         }
         record.eveningNote = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : note
         record.suggestedBedtime = Date()
