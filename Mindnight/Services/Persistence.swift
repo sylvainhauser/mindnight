@@ -9,7 +9,12 @@ enum Persistence {
         MedicationRecord.self,
         MedicationDose.self,
         WorkoutRecord.self,
-        DailySteps.self
+        DailySteps.self,
+        DailyRestingHeartRate.self,
+        DailyHRV.self,
+        DailyExerciseMinutes.self,
+        BloodPressureSample.self,
+        SleepAnalysisSample.self
     ]
 
     static func makeContainer() -> ModelContainer {
@@ -61,6 +66,11 @@ enum Persistence {
         try context.delete(model: MedicationDose.self)
         try context.delete(model: WorkoutRecord.self)
         try context.delete(model: DailySteps.self)
+        try context.delete(model: DailyRestingHeartRate.self)
+        try context.delete(model: DailyHRV.self)
+        try context.delete(model: DailyExerciseMinutes.self)
+        try context.delete(model: BloodPressureSample.self)
+        try context.delete(model: SleepAnalysisSample.self)
         try context.save()
     }
 }

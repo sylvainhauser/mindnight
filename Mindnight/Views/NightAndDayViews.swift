@@ -58,6 +58,7 @@ struct NightEventView: View {
         }
         .scrollContentBackground(.hidden)
         .mindnightScreen()
+        .preferredColorScheme(.dark)
         .navigationTitle("Night awakening")
         .onAppear(perform: load)
     }

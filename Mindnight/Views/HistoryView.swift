@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct HistoryView: View {
+    @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var settings: AppSettings
     @Query(sort: \CheckIn.occurredAt, order: .reverse) private var checkIns: [CheckIn]
     @Query(sort: \NightEvent.occurredAt, order: .reverse) private var nightEvents: [NightEvent]
@@ -45,6 +46,12 @@ struct HistoryView: View {
                         historyRow(title: "Night awakening", subtitle: TimeFormatting.displayDateTime(event.occurredAt))
                     }
                 }
+                .onDelete { indexSet in
+                    for index in indexSet {
+                        modelContext.delete(nightEvents[index])
+                    }
+                    try? modelContext.save()
+                }
             }
 
             Section("Daytime events") {
@@ -71,7 +78,12 @@ struct HistoryView: View {
                 }
                 ForEach(doses, id: \.healthKitUUID) { dose in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(dose.medicationName)
+                        Text(
+                            MedicationNaming.preferredLabel(
+                                displayName: dose.medicationDisplayName,
+                                nickname: dose.medicationNickname
+                            ) ?? dose.medicationName
+                        )
                         Text("\(dose.statusRaw) · \(dose.doseQuantity.map { String($0) } ?? "quantity not recorded") \(dose.unit)")
                             .font(.caption)
                             .foregroundStyle(.secondary)

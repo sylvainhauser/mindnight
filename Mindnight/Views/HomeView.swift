@@ -135,7 +135,11 @@ struct HomeView: View {
         }
         .task { @MainActor in
             if settings.healthAccessRequested {
-                await health.importRecent(into: modelContext, days: settings.importHistoryDays)
+                await health.importRecent(
+                    into: modelContext,
+                    days: settings.importHistoryDays,
+                    settings: settings
+                )
             }
         }
     }

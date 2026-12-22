@@ -40,7 +40,7 @@ enum HealthKitMapping {
         }
     }
 
-    /// Keep HealthKit's unit string. Do not convert tablet counts into milligrams.
+    /// Keep HealthKit's unit string. Do not convert tablet counts into milligrams here.
     static func unitString(_ unit: HKUnit) -> String {
         unit.unitString
     }
@@ -71,9 +71,41 @@ enum HealthKitMapping {
         }
     }
 
-    static func stepAvailability(sum: Double?, isToday: Bool) -> StepAvailability {
-        guard let sum else { return .missing }
-        if sum == 0 { return isToday ? .partial : .zero }
+    static func stepAvailability(sum: Double?, isToday: Bool) -> MetricAvailability {
+        metricAvailability(value: sum, isToday: isToday)
+    }
+
+    static func metricAvailability(value: Double?, isToday: Bool) -> MetricAvailability {
+        guard let value else { return .missing }
+        if value == 0 { return isToday ? .partial : .zero }
         return isToday ? .partial : .present
     }
+
+    static func availabilityAfterAuthError(_ error: Error) -> MetricAvailability {
+        if let hkError = error as? HKError {
+            switch hkError.code {
+            case .errorAuthorizationDenied, .errorAuthorizationNotDetermined:
+                return .denied
+            default:
+                break
+            }
+        }
+        return .unavailable
+    }
+
+    static func sleepValueName(_ value: HKCategoryValueSleepAnalysis) -> String {
+        switch value {
+        case .inBed: return "inBed"
+        case .asleepUnspecified: return "asleepUnspecified"
+        case .awake: return "awake"
+        case .asleepCore: return "asleepCore"
+        case .asleepDeep: return "asleepDeep"
+        case .asleepREM: return "asleepREM"
+        @unknown default: return "unknown"
+        }
+    }
+
+    static var bpmUnit: HKUnit { HKUnit.count().unitDivided(by: .minute()) }
+    static var hrvUnit: HKUnit { HKUnit.secondUnit(with: .milli) }
+    static var mmHgUnit: HKUnit { HKUnit.millimeterOfMercury() }
 }

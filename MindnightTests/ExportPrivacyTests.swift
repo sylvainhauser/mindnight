@@ -44,7 +44,7 @@ final class ExportPrivacyTests: XCTestCase {
         let evening = CheckIn(kind: .evening)
         evening.mood = 2
         let payload = HealthLogExport(
-            schemaVersion: 1,
+            schemaVersion: TimeFormatting.schemaVersion,
             exportedAt: "2026-12-21T22:00:00+11:00",
             timeZone: "Australia/Sydney",
             includeS: false,
@@ -72,6 +72,7 @@ final class ExportPrivacyTests: XCTestCase {
         XCTAssertNil(first["s"])
         XCTAssertTrue(first["bedtime"] is NSNull)
         XCTAssertEqual(object["timeZone"] as? String, "Australia/Sydney")
+        XCTAssertEqual(object["schemaVersion"] as? Int, 2)
 
         let steps = try XCTUnwrap(object["dailySteps"] as? [[String: Any]])
         XCTAssertTrue(steps.first?["stepCount"] is NSNull)
@@ -82,7 +83,7 @@ final class ExportPrivacyTests: XCTestCase {
         let evening = CheckIn(kind: .evening)
         evening.sStatus = .yes
         let hidden = HealthLogExport(
-            schemaVersion: 1,
+            schemaVersion: TimeFormatting.schemaVersion,
             exportedAt: "2026-12-21T22:00:00+11:00",
             timeZone: "Australia/Sydney",
             includeS: false,
@@ -94,7 +95,7 @@ final class ExportPrivacyTests: XCTestCase {
             dailySteps: []
         )
         let shown = HealthLogExport(
-            schemaVersion: 1,
+            schemaVersion: TimeFormatting.schemaVersion,
             exportedAt: hidden.exportedAt,
             timeZone: hidden.timeZone,
             includeS: true,
@@ -110,5 +111,93 @@ final class ExportPrivacyTests: XCTestCase {
         let shownCSV = String(data: ExportService.csvData(from: shown), encoding: .utf8) ?? ""
         XCTAssertFalse(hiddenCSV.contains(",S,"))
         XCTAssertTrue(shownCSV.contains(",S,yes,"))
+    }
+
+    func testSkippedDoseDoesNotExportComputedMilligrams() {
+        let dose = MedicationDose(
+            healthKitUUID: "dose-1",
+            occurredAt: Date(),
+            scheduledAt: nil,
+            conceptIdentifier: "artige",
+            medicationDisplayName: "Artige",
+            medicationNickname: "Artige",
+            status: .skipped,
+            healthKitStatusRaw: "skipped",
+            doseQuantity: 1,
+            scheduledDoseQuantity: 1,
+            unit: "count",
+            scheduleType: "schedule",
+            sourceName: "Health"
+        )
+        let mapping = MedicationStrengthMapping(
+            conceptIdentifier: "artige",
+            medicationLabel: "Artige",
+            milligramsPerCount: 10,
+            isConfirmed: true,
+            suggestedLabel: "Artige 10 mg per tablet"
+        )
+        let exported = ExportService.exportDose(dose, mapping: mapping)
+        XCTAssertFalse(exported.countsAsTaken)
+        XCTAssertNil(exported.computedDoseMilligrams)
+        XCTAssertEqual(exported.doseQuantity, 1)
+        XCTAssertEqual(exported.medicationNickname, "Artige")
+    }
+
+    func testConfirmedCountMappingExportsMilligramsOnlyWhenTaken() {
+        let dose = MedicationDose(
+            healthKitUUID: "dose-2",
+            occurredAt: Date(),
+            scheduledAt: nil,
+            conceptIdentifier: "artige",
+            medicationDisplayName: "Methylphenidate",
+            medicationNickname: "Artige",
+            status: .taken,
+            healthKitStatusRaw: "taken",
+            doseQuantity: 1,
+            scheduledDoseQuantity: 1,
+            unit: "count",
+            scheduleType: "schedule",
+            sourceName: "Health"
+        )
+        let mapping = MedicationStrengthMapping(
+            conceptIdentifier: "artige",
+            medicationLabel: "Artige",
+            milligramsPerCount: 10,
+            isConfirmed: true,
+            suggestedLabel: "Artige 10 mg per tablet"
+        )
+        let exported = ExportService.exportDose(dose, mapping: mapping)
+        XCTAssertEqual(exported.computedDoseMilligrams, 10)
+        XCTAssertEqual(exported.medicationDisplayName, "Methylphenidate")
+        XCTAssertEqual(exported.medicationNickname, "Artige")
+        XCTAssertFalse(MedicationNaming.isGenericPlaceholder(exported.medicationName))
+    }
+
+    func testUnconfirmedMappingDoesNotExportMilligrams() {
+        let dose = MedicationDose(
+            healthKitUUID: "dose-3",
+            occurredAt: Date(),
+            scheduledAt: nil,
+            conceptIdentifier: "artige",
+            medicationDisplayName: "Artige",
+            medicationNickname: nil,
+            status: .taken,
+            healthKitStatusRaw: "taken",
+            doseQuantity: 1,
+            scheduledDoseQuantity: 1,
+            unit: "count",
+            scheduleType: "schedule",
+            sourceName: "Health"
+        )
+        let mapping = MedicationStrengthMapping(
+            conceptIdentifier: "artige",
+            medicationLabel: "Artige",
+            milligramsPerCount: 10,
+            isConfirmed: false,
+            suggestedLabel: "Artige 10 mg per tablet"
+        )
+        let exported = ExportService.exportDose(dose, mapping: mapping)
+        XCTAssertNil(exported.computedDoseMilligrams)
+        XCTAssertFalse(exported.strengthMappingConfirmed)
     }
 }

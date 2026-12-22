@@ -1,7 +1,8 @@
 import Foundation
 
 enum TimeFormatting {
-    static let schemaVersion = 1
+    /// Export/document schema. Older stored records remain readable; new writes use this version.
+    static let schemaVersion = 2
 
     static func deviceTimeZone() -> TimeZone {
         TimeZone.current

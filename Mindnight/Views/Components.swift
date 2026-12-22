@@ -214,9 +214,16 @@ struct PrimarySaveButton: View {
 }
 
 struct PrivacyCover: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         ZStack {
-            MindnightTheme.screenBackground
+            if colorScheme == .dark {
+                MindnightTheme.screenBackground
+            } else {
+                Color(.systemBackground)
+                    .ignoresSafeArea()
+            }
             VStack(spacing: 12) {
                 Image(systemName: "moon.stars")
                     .font(.largeTitle)
@@ -225,5 +232,7 @@ struct PrivacyCover: View {
                     .font(.title2.weight(.semibold))
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
     }
 }

@@ -40,9 +40,14 @@ struct RootView: View {
             HomeView()
             if settings.lockEnabled && lock.isLocked {
                 LockView(lock: lock)
-                    .background(Color(.systemBackground))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .zIndex(1)
             } else if scenePhase != .active {
                 PrivacyCover()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .zIndex(1)
             }
         }
         .healthDataAccessRequest(
@@ -51,9 +56,11 @@ struct RootView: View {
             trigger: medicationAuthTrigger
         ) { _ in
             Task { @MainActor in
+                health.medicationAccessRequestFinished()
                 await health.importRecent(
                     into: container.mainContext,
-                    days: settings.importHistoryDays
+                    days: settings.importHistoryDays,
+                    settings: settings
                 )
             }
         }
@@ -71,7 +78,8 @@ struct RootView: View {
                 Task { @MainActor in
                     await health.importRecent(
                         into: container.mainContext,
-                        days: settings.importHistoryDays
+                        days: settings.importHistoryDays,
+                        settings: settings
                     )
                 }
             }

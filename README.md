@@ -51,8 +51,9 @@ If Run fails, read the red error in Xcode. Common causes are: no Team selected, 
 
 1. Unlock with Face ID or the device passcode.
 2. Allow notifications if you want the 7:00 am and 10:00 pm reminders. You can change the times in **Settings**.
-3. In Mindnight **Settings**, tap **Allow workouts and steps**, then **Choose medications to share**. Apple Health will ask which data to share.
-4. Optional: in **Settings**, choose a parent folder such as **iCloud Drive**. Mindnight creates a **Midnight** folder there for the full export. Manual share also works without a folder.
+3. In Mindnight **Settings**, tap **Allow Health reads**, then **Choose medications to share**. Apple Health will ask which data to share.
+4. If a medication strength suggestion appears (for example Artige 10 mg per tablet), confirm it in **Settings** before export uses computed milligrams.
+5. Optional: in **Settings**, choose a parent folder such as **iCloud Drive**. Mindnight creates a **Midnight** folder there for the full export. Manual share also works without a folder.
 
 S stays hidden unless you turn on **Show S on the evening check-in**. Export leaves S out unless you also turn on **Include S in export**.
 
@@ -63,12 +64,12 @@ S stays hidden unless you turn on **Show S on the evening check-in**. Export lea
 - Local storage on the iPhone
 - Face ID or passcode lock
 - Reminders at 7:00 am and 10:00 pm, both changeable
-- Read-only Apple Health import of medications, workouts, and daily steps
-- Manual share of JSON and CSV, plus an optional folder export
+- Read-only Apple Health import of medications, workouts, daily steps, resting heart rate, HRV (SDNN), workout heart rate, exercise minutes, blood pressure, and sleep analysis when permitted
+- Manual share of JSON and CSV, plus an optional folder export (schema version 2)
 
-Mindnight does **not** import sleep, heart rate, or other Health types. It does not write to Apple Health. Times use the iPhone time zone. The interface is English.
+Mindnight does **not** write to Apple Health. Times use the iPhone time zone. The interface is English.
 
-Medication amounts keep the unit Apple Health provides, such as a tablet count. Mindnight does not convert a count into milligrams.
+Medication amounts keep the unit Apple Health provides, such as a tablet count. Computed milligrams appear in export only after you confirm a strength mapping in Settings.
 
 ## Checks that still need your iPhone
 

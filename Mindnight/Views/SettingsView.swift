@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var health: HealthKitService
+    @Query(sort: \MedicationRecord.updatedAt, order: .reverse) private var medications: [MedicationRecord]
 
     @State private var shareItems: [Any] = []
     @State private var showShare = false
@@ -36,28 +37,47 @@ struct SettingsView: View {
             }
 
             Section("Apple Health") {
-                Text("Mindnight reads medications, workouts, and daily steps. It does not import sleep or heart rate, and it does not write to Apple Health.")
+                Text("Mindnight reads medications, workouts, daily steps, resting heart rate, HRV (SDNN), workout heart rate, exercise minutes, blood pressure, and sleep analysis when you allow them. It does not write to Apple Health.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Stepper("Import history: \(settings.importHistoryDays) days", value: $settings.importHistoryDays, in: 7...90)
-                Button("Allow workouts and steps") {
+                Button("Allow Health reads") {
                     Task { @MainActor in
                         await requestSampleAccess()
                     }
                 }
                 Button("Choose medications to share") {
-                    settings.healthAccessRequested = true
-                    NotificationCenter.default.post(name: .mindnightRequestMedicationAccess, object: nil)
+                    Task { @MainActor in
+                        settings.healthAccessRequested = true
+                        await health.beginMedicationAccessRequest()
+                        await health.importRecent(into: modelContext, days: settings.importHistoryDays, settings: settings)
+                        statusMessage = health.lastImportMessage
+                    }
                 }
                 Button("Import now") {
                     Task { @MainActor in
-                        await health.importRecent(into: modelContext, days: settings.importHistoryDays)
+                        await health.importRecent(into: modelContext, days: settings.importHistoryDays, settings: settings)
                         statusMessage = health.lastImportMessage
                     }
                 }
                 Text(health.lastImportMessage)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("Medication strength") {
+                Text("Confirm milligrams per tablet or count before Mindnight exports computed mg. Suggestions stay unconfirmed until you tap Confirm.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if medications.isEmpty && settings.medicationStrengthMappings.isEmpty {
+                    Text("Import medications from Apple Health to set strength mappings.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(strengthRows, id: \.conceptIdentifier) { row in
+                    MedicationStrengthEditor(row: row) { updated in
+                        settings.upsertStrengthMapping(updated)
+                    }
+                }
             }
 
             Section("Export") {
@@ -69,7 +89,7 @@ struct SettingsView: View {
                 Button("Share JSON and CSV") {
                     shareManualExport()
                 }
-                Text("A range-limited share does not replace a full folder export.")
+                Text("A range-limited share does not replace a full folder export. JSON is primary; CSV is the companion.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -114,6 +134,11 @@ struct SettingsView: View {
         .onChange(of: settings.showSField) { _, shown in
             if !shown { settings.includeSInExport = false }
         }
+        .onAppear {
+            for medication in medications {
+                settings.ensureStrengthSuggestion(for: medication)
+            }
+        }
         .sheet(isPresented: $showShare) {
             ActivityView(items: shareItems)
         }
@@ -142,6 +167,36 @@ struct SettingsView: View {
         }
     }
 
+    private var strengthRows: [MedicationStrengthMapping] {
+        var rows = settings.medicationStrengthMappings
+        for medication in medications {
+            if !rows.contains(where: { $0.conceptIdentifier == medication.conceptIdentifier }) {
+                if let suggestion = MedicationStrengthSuggestions.artigeSuggestion(
+                    conceptIdentifier: medication.conceptIdentifier,
+                    displayName: medication.displayName,
+                    nickname: medication.nickname
+                ) {
+                    rows.append(suggestion)
+                } else {
+                    let label = MedicationNaming.preferredLabel(
+                        displayName: medication.displayName,
+                        nickname: medication.nickname
+                    ) ?? medication.displayName
+                    rows.append(
+                        MedicationStrengthMapping(
+                            conceptIdentifier: medication.conceptIdentifier,
+                            medicationLabel: label,
+                            milligramsPerCount: 0,
+                            isConfirmed: false,
+                            suggestedLabel: nil
+                        )
+                    )
+                }
+            }
+        }
+        return rows.sorted { $0.medicationLabel.localizedCaseInsensitiveCompare($1.medicationLabel) == .orderedAscending }
+    }
+
     private var morningTime: Binding<Date> {
         Binding(
             get: { settings.morningReminderDate },
@@ -167,7 +222,7 @@ struct SettingsView: View {
         do {
             try await health.requestSampleAuthorization()
             settings.healthAccessRequested = true
-            await health.importRecent(into: modelContext, days: settings.importHistoryDays)
+            await health.importRecent(into: modelContext, days: settings.importHistoryDays, settings: settings)
             statusMessage = health.lastImportMessage
         } catch {
             statusMessage = "Apple Health permission was not completed."
@@ -176,14 +231,20 @@ struct SettingsView: View {
 
     private func shareManualExport() {
         Task { @MainActor in
-            await health.importRecent(into: modelContext, days: settings.importHistoryDays)
+            await health.refreshBeforeExport(
+                into: modelContext,
+                days: settings.importHistoryDays,
+                promptForMedicationsIfNeeded: true,
+                settings: settings
+            )
             do {
                 let range = exportRange.dates()
                 let options = ExportOptions(
                     includeS: settings.includeSInExport,
                     startDate: range.start,
                     endDate: range.end,
-                    timeZone: .current
+                    timeZone: .current,
+                    strengthMappings: settings.medicationStrengthMappings
                 )
                 let package = try ExportService.build(from: modelContext, options: options)
                 shareItems = try ExportService.writeTemporaryFiles(package)
@@ -197,7 +258,12 @@ struct SettingsView: View {
 
     private func exportToFolder() {
         Task { @MainActor in
-            await health.importRecent(into: modelContext, days: settings.importHistoryDays)
+            await health.refreshBeforeExport(
+                into: modelContext,
+                days: settings.importHistoryDays,
+                promptForMedicationsIfNeeded: true,
+                settings: settings
+            )
             do {
                 try FolderExportService.exportFullLog(context: modelContext, settings: settings)
                 statusMessage = "Full log written to the chosen folder."
@@ -205,6 +271,82 @@ struct SettingsView: View {
                 statusMessage = error.localizedDescription
             }
         }
+    }
+}
+
+private struct MedicationStrengthEditor: View {
+    let row: MedicationStrengthMapping
+    let onChange: (MedicationStrengthMapping) -> Void
+
+    @State private var label: String
+    @State private var milligrams: Double
+    @State private var confirmed: Bool
+
+    init(row: MedicationStrengthMapping, onChange: @escaping (MedicationStrengthMapping) -> Void) {
+        self.row = row
+        self.onChange = onChange
+        _label = State(initialValue: row.medicationLabel)
+        _milligrams = State(initialValue: row.milligramsPerCount)
+        _confirmed = State(initialValue: row.isConfirmed)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Medication label", text: $label)
+            if let suggested = row.suggestedLabel {
+                Text("Suggestion: \(suggested). Confirm before export uses mg.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Text("mg per count")
+                Spacer()
+                TextField(
+                    "mg",
+                    value: $milligrams,
+                    format: .number.precision(.fractionLength(0...2))
+                )
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
+            }
+            if confirmed {
+                Label("Confirmed for export", systemImage: "checkmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(MindnightTheme.accent)
+                Button("Clear confirmation") {
+                    confirmed = false
+                    persist()
+                }
+            } else {
+                Button("Confirm strength mapping") {
+                    confirmed = true
+                    persist()
+                }
+                .disabled(milligrams <= 0 || label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.vertical, 4)
+        .onChange(of: label) { _, _ in
+            confirmed = false
+            persist()
+        }
+        .onChange(of: milligrams) { _, _ in
+            confirmed = false
+            persist()
+        }
+    }
+
+    private func persist() {
+        onChange(
+            MedicationStrengthMapping(
+                conceptIdentifier: row.conceptIdentifier,
+                medicationLabel: label.trimmingCharacters(in: .whitespacesAndNewlines),
+                milligramsPerCount: milligrams,
+                isConfirmed: confirmed,
+                suggestedLabel: row.suggestedLabel
+            )
+        )
     }
 }
 

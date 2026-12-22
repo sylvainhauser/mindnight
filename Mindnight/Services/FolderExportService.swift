@@ -53,7 +53,11 @@ enum FolderExportService {
         }
         guard accessed || folder.isFileURL else { throw FolderExportError.accessDenied }
 
-        let options = ExportOptions(includeS: settings.includeSInExport, timeZone: .current)
+        let options = ExportOptions(
+            includeS: settings.includeSInExport,
+            timeZone: .current,
+            strengthMappings: settings.medicationStrengthMappings
+        )
         let package = try ExportService.build(from: context, options: options)
         let exportFolder = try midnightDirectory(in: folder)
         try writeAtomically(package.json, named: "health_log.json", in: exportFolder)

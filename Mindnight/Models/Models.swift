@@ -57,18 +57,88 @@ enum WorkStressValue: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum PersonalProjectIntensity: String, Codable, CaseIterable, Identifiable {
+    case none
+    case lessThanOneHour
+    case oneToTwoHours
+    case twoToFourHours
+    case moreThanFourHours
+    case notRecorded
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "None"
+        case .lessThanOneHour: return "Less than 1 hour"
+        case .oneToTwoHours: return "1–2 hours"
+        case .twoToFourHours: return "2–4 hours"
+        case .moreThanFourHours: return "More than 4 hours"
+        case .notRecorded: return "Not recorded"
+        }
+    }
+}
+
+enum ADHDMedicationBenefit: String, Codable, CaseIterable, Identifiable {
+    case one = "1"
+    case two = "2"
+    case three = "3"
+    case four = "4"
+    case five = "5"
+    case notTaken
+    case unableToAssess
+    case notRecorded
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .one: return "1"
+        case .two: return "2"
+        case .three: return "3"
+        case .four: return "4"
+        case .five: return "5"
+        case .notTaken: return "Not taken"
+        case .unableToAssess: return "Unable to assess"
+        case .notRecorded: return "Not recorded"
+        }
+    }
+
+    var numericScore: Int? {
+        switch self {
+        case .one: return 1
+        case .two: return 2
+        case .three: return 3
+        case .four: return 4
+        case .five: return 5
+        case .notTaken, .unableToAssess, .notRecorded: return nil
+        }
+    }
+}
+
+enum AlcoholStatus: String, Codable, CaseIterable, Identifiable {
+    case recorded
+    case notRecorded
+
+    var id: String { rawValue }
+}
+
 enum MedicationLogStatus: String, Codable {
     case taken
     case skipped
     case unknown
 }
 
-enum StepAvailability: String, Codable {
+enum MetricAvailability: String, Codable {
     case present
     case zero
     case missing
     case partial
+    case unavailable
+    case denied
 }
+
+typealias StepAvailability = MetricAvailability
 
 @Model
 final class CheckIn {
@@ -101,6 +171,11 @@ final class CheckIn {
     var sStatusRaw: String?
     var eveningNote: String?
     var suggestedBedtime: Date?
+
+    var personalProjectIntensityRaw: String?
+    var adhdMedicationBenefitRaw: String?
+    var alcoholStatusRaw: String?
+    var alcoholStandardDrinks: Double?
 
     init(
         id: UUID = UUID(),
@@ -136,11 +211,27 @@ final class CheckIn {
         set { sStatusRaw = newValue?.rawValue }
     }
 
+    var personalProjectIntensity: PersonalProjectIntensity? {
+        get { personalProjectIntensityRaw.flatMap(PersonalProjectIntensity.init(rawValue:)) }
+        set { personalProjectIntensityRaw = newValue?.rawValue }
+    }
+
+    var adhdMedicationBenefit: ADHDMedicationBenefit? {
+        get { adhdMedicationBenefitRaw.flatMap(ADHDMedicationBenefit.init(rawValue:)) }
+        set { adhdMedicationBenefitRaw = newValue?.rawValue }
+    }
+
+    var alcoholStatus: AlcoholStatus? {
+        get { alcoholStatusRaw.flatMap(AlcoholStatus.init(rawValue:)) }
+        set { alcoholStatusRaw = newValue?.rawValue }
+    }
+
     func touch(at date: Date = Date(), timeZone: TimeZone = .current) {
         updatedAt = date
         localDate = TimeFormatting.localDateString(for: occurredAt, timeZone: timeZone)
         timeZoneIdentifier = timeZone.identifier
         utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: occurredAt, timeZone: timeZone)
+        schemaVersion = TimeFormatting.schemaVersion
     }
 }
 
@@ -180,6 +271,7 @@ final class NightEvent {
         localDate = TimeFormatting.morningLocalDate(forNightEvent: occurredAt, timeZone: timeZone)
         timeZoneIdentifier = timeZone.identifier
         utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: occurredAt, timeZone: timeZone)
+        schemaVersion = TimeFormatting.schemaVersion
     }
 }
 
@@ -220,6 +312,7 @@ final class DaytimeEvent {
         localDate = TimeFormatting.localDateString(for: occurredAt, timeZone: timeZone)
         timeZoneIdentifier = timeZone.identifier
         utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: occurredAt, timeZone: timeZone)
+        schemaVersion = TimeFormatting.schemaVersion
     }
 }
 
@@ -263,6 +356,11 @@ final class MedicationDose {
     var utcOffsetSeconds: Int
     var schemaVersion: Int
     var conceptIdentifier: String
+    /// HealthKit medication display text (not nickname).
+    var medicationDisplayName: String = ""
+    /// HealthKit nickname when the person set one.
+    var medicationNickname: String?
+    /// Legacy combined label kept for schema 1 readers; prefer display/nickname fields.
     var medicationName: String
     var statusRaw: String
     var healthKitStatusRaw: String
@@ -277,7 +375,8 @@ final class MedicationDose {
         occurredAt: Date,
         scheduledAt: Date?,
         conceptIdentifier: String,
-        medicationName: String,
+        medicationDisplayName: String,
+        medicationNickname: String?,
         status: MedicationLogStatus,
         healthKitStatusRaw: String,
         doseQuantity: Double?,
@@ -297,7 +396,12 @@ final class MedicationDose {
         self.utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: occurredAt, timeZone: timeZone)
         self.schemaVersion = TimeFormatting.schemaVersion
         self.conceptIdentifier = conceptIdentifier
-        self.medicationName = medicationName
+        self.medicationDisplayName = medicationDisplayName
+        self.medicationNickname = medicationNickname
+        self.medicationName = MedicationNaming.preferredLabel(
+            displayName: medicationDisplayName,
+            nickname: medicationNickname
+        ) ?? medicationDisplayName
         self.statusRaw = status.rawValue
         self.healthKitStatusRaw = healthKitStatusRaw
         self.doseQuantity = doseQuantity
@@ -305,6 +409,11 @@ final class MedicationDose {
         self.unit = unit
         self.scheduleType = scheduleType
         self.sourceName = sourceName
+    }
+
+    var status: MedicationLogStatus {
+        get { MedicationLogStatus(rawValue: statusRaw) ?? .unknown }
+        set { statusRaw = newValue.rawValue }
     }
 }
 
@@ -322,6 +431,9 @@ final class WorkoutRecord {
     var schemaVersion: Int
     var activityName: String
     var sourceName: String?
+    var averageHeartRateBPM: Double?
+    var maxHeartRateBPM: Double?
+    var heartRateAvailabilityRaw: String = MetricAvailability.missing.rawValue
 
     init(
         healthKitUUID: String,
@@ -330,6 +442,9 @@ final class WorkoutRecord {
         durationSeconds: Double,
         activityName: String,
         sourceName: String?,
+        averageHeartRateBPM: Double? = nil,
+        maxHeartRateBPM: Double? = nil,
+        heartRateAvailability: MetricAvailability = .missing,
         timeZone: TimeZone = .current
     ) {
         self.healthKitUUID = healthKitUUID
@@ -344,6 +459,14 @@ final class WorkoutRecord {
         self.schemaVersion = TimeFormatting.schemaVersion
         self.activityName = activityName
         self.sourceName = sourceName
+        self.averageHeartRateBPM = averageHeartRateBPM
+        self.maxHeartRateBPM = maxHeartRateBPM
+        self.heartRateAvailabilityRaw = heartRateAvailability.rawValue
+    }
+
+    var heartRateAvailability: MetricAvailability {
+        get { MetricAvailability(rawValue: heartRateAvailabilityRaw) ?? .missing }
+        set { heartRateAvailabilityRaw = newValue.rawValue }
     }
 }
 
@@ -362,7 +485,7 @@ final class DailySteps {
     init(
         localDate: String,
         stepCount: Double?,
-        availability: StepAvailability,
+        availability: MetricAvailability,
         timeZone: TimeZone = .current
     ) {
         self.localDate = localDate
@@ -377,9 +500,237 @@ final class DailySteps {
         self.source = "HealthKit"
     }
 
-    var availability: StepAvailability {
-        get { StepAvailability(rawValue: availabilityRaw) ?? .missing }
+    var availability: MetricAvailability {
+        get { MetricAvailability(rawValue: availabilityRaw) ?? .missing }
         set { availabilityRaw = newValue.rawValue }
+    }
+}
+
+@Model
+final class DailyRestingHeartRate {
+    @Attribute(.unique) var localDate: String
+    var createdAt: Date
+    var updatedAt: Date
+    var timeZoneIdentifier: String
+    var utcOffsetSeconds: Int
+    var schemaVersion: Int
+    var bpm: Double?
+    var unit: String
+    var availabilityRaw: String
+    var source: String
+    var sourceName: String?
+
+    init(
+        localDate: String,
+        bpm: Double?,
+        availability: MetricAvailability,
+        sourceName: String? = nil,
+        timeZone: TimeZone = .current
+    ) {
+        self.localDate = localDate
+        self.createdAt = Date()
+        self.updatedAt = Date()
+        self.timeZoneIdentifier = timeZone.identifier
+        self.utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: Date(), timeZone: timeZone)
+        self.schemaVersion = TimeFormatting.schemaVersion
+        self.bpm = bpm
+        self.unit = "count/min"
+        self.availabilityRaw = availability.rawValue
+        self.source = "HealthKit"
+        self.sourceName = sourceName
+    }
+
+    var availability: MetricAvailability {
+        get { MetricAvailability(rawValue: availabilityRaw) ?? .missing }
+        set { availabilityRaw = newValue.rawValue }
+    }
+}
+
+@Model
+final class DailyHRV {
+    @Attribute(.unique) var localDate: String
+    var createdAt: Date
+    var updatedAt: Date
+    var timeZoneIdentifier: String
+    var utcOffsetSeconds: Int
+    var schemaVersion: Int
+    var sdnnMilliseconds: Double?
+    var unit: String
+    var availabilityRaw: String
+    var source: String
+    var sourceName: String?
+
+    init(
+        localDate: String,
+        sdnnMilliseconds: Double?,
+        availability: MetricAvailability,
+        sourceName: String? = nil,
+        timeZone: TimeZone = .current
+    ) {
+        self.localDate = localDate
+        self.createdAt = Date()
+        self.updatedAt = Date()
+        self.timeZoneIdentifier = timeZone.identifier
+        self.utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: Date(), timeZone: timeZone)
+        self.schemaVersion = TimeFormatting.schemaVersion
+        self.sdnnMilliseconds = sdnnMilliseconds
+        self.unit = "ms"
+        self.availabilityRaw = availability.rawValue
+        self.source = "HealthKit"
+        self.sourceName = sourceName
+    }
+
+    var availability: MetricAvailability {
+        get { MetricAvailability(rawValue: availabilityRaw) ?? .missing }
+        set { availabilityRaw = newValue.rawValue }
+    }
+}
+
+@Model
+final class DailyExerciseMinutes {
+    @Attribute(.unique) var localDate: String
+    var createdAt: Date
+    var updatedAt: Date
+    var timeZoneIdentifier: String
+    var utcOffsetSeconds: Int
+    var schemaVersion: Int
+    var minutes: Double?
+    var unit: String
+    var availabilityRaw: String
+    var source: String
+
+    init(
+        localDate: String,
+        minutes: Double?,
+        availability: MetricAvailability,
+        timeZone: TimeZone = .current
+    ) {
+        self.localDate = localDate
+        self.createdAt = Date()
+        self.updatedAt = Date()
+        self.timeZoneIdentifier = timeZone.identifier
+        self.utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: Date(), timeZone: timeZone)
+        self.schemaVersion = TimeFormatting.schemaVersion
+        self.minutes = minutes
+        self.unit = "min"
+        self.availabilityRaw = availability.rawValue
+        self.source = "HealthKit"
+    }
+
+    var availability: MetricAvailability {
+        get { MetricAvailability(rawValue: availabilityRaw) ?? .missing }
+        set { availabilityRaw = newValue.rawValue }
+    }
+}
+
+@Model
+final class BloodPressureSample {
+    @Attribute(.unique) var healthKitUUID: String
+    var createdAt: Date
+    var updatedAt: Date
+    var occurredAt: Date
+    var localDate: String
+    var timeZoneIdentifier: String
+    var utcOffsetSeconds: Int
+    var schemaVersion: Int
+    var systolicMMHg: Double?
+    var diastolicMMHg: Double?
+    var unit: String
+    var availabilityRaw: String
+    var source: String
+    var sourceName: String?
+
+    init(
+        healthKitUUID: String,
+        occurredAt: Date,
+        systolicMMHg: Double?,
+        diastolicMMHg: Double?,
+        availability: MetricAvailability,
+        sourceName: String?,
+        timeZone: TimeZone = .current
+    ) {
+        self.healthKitUUID = healthKitUUID
+        self.createdAt = Date()
+        self.updatedAt = Date()
+        self.occurredAt = occurredAt
+        self.localDate = TimeFormatting.localDateString(for: occurredAt, timeZone: timeZone)
+        self.timeZoneIdentifier = timeZone.identifier
+        self.utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: occurredAt, timeZone: timeZone)
+        self.schemaVersion = TimeFormatting.schemaVersion
+        self.systolicMMHg = systolicMMHg
+        self.diastolicMMHg = diastolicMMHg
+        self.unit = "mmHg"
+        self.availabilityRaw = availability.rawValue
+        self.source = "HealthKit"
+        self.sourceName = sourceName
+    }
+
+    var availability: MetricAvailability {
+        get { MetricAvailability(rawValue: availabilityRaw) ?? .missing }
+        set { availabilityRaw = newValue.rawValue }
+    }
+}
+
+@Model
+final class SleepAnalysisSample {
+    @Attribute(.unique) var healthKitUUID: String
+    var createdAt: Date
+    var updatedAt: Date
+    var startedAt: Date
+    var endedAt: Date
+    var localDate: String
+    var timeZoneIdentifier: String
+    var utcOffsetSeconds: Int
+    var schemaVersion: Int
+    var valueRaw: String
+    var availabilityRaw: String
+    var source: String
+    var sourceName: String?
+
+    init(
+        healthKitUUID: String,
+        startedAt: Date,
+        endedAt: Date,
+        valueRaw: String,
+        availability: MetricAvailability = .present,
+        sourceName: String?,
+        timeZone: TimeZone = .current
+    ) {
+        self.healthKitUUID = healthKitUUID
+        self.createdAt = Date()
+        self.updatedAt = Date()
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        // Overnight sleep that crosses midnight is attributed to the morning wake date.
+        self.localDate = TimeFormatting.morningLocalDate(forNightEvent: endedAt, timeZone: timeZone)
+        self.timeZoneIdentifier = timeZone.identifier
+        self.utcOffsetSeconds = TimeFormatting.utcOffsetSeconds(for: startedAt, timeZone: timeZone)
+        self.schemaVersion = TimeFormatting.schemaVersion
+        self.valueRaw = valueRaw
+        self.availabilityRaw = availability.rawValue
+        self.source = "HealthKit"
+        self.sourceName = sourceName
+    }
+
+    var availability: MetricAvailability {
+        get { MetricAvailability(rawValue: availabilityRaw) ?? .missing }
+        set { availabilityRaw = newValue.rawValue }
+    }
+}
+
+enum MedicationNaming {
+    static func preferredLabel(displayName: String?, nickname: String?) -> String? {
+        let nick = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let nick, !nick.isEmpty { return nick }
+        let display = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let display, !display.isEmpty { return display }
+        return nil
+    }
+
+    static func isGenericPlaceholder(_ name: String?) -> Bool {
+        guard let name else { return true }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.isEmpty || trimmed == "medication" || trimmed == "meds" || trimmed == "med"
     }
 }
 

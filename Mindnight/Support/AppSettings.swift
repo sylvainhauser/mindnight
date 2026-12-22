@@ -55,6 +55,9 @@ final class AppSettings: ObservableObject {
     @Published var pendingWakeTime: Date? {
         didSet { defaults.set(pendingWakeTime, forKey: Keys.pendingWakeTime) }
     }
+    @Published var medicationStrengthMappings: [MedicationStrengthMapping] {
+        didSet { saveMedicationStrengthMappings() }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -75,6 +78,7 @@ final class AppSettings: ObservableObject {
         healthAccessRequested = defaults.bool(forKey: Keys.healthAccessRequested)
         pendingBedtime = defaults.object(forKey: Keys.pendingBedtime) as? Date
         pendingWakeTime = defaults.object(forKey: Keys.pendingWakeTime) as? Date
+        medicationStrengthMappings = Self.loadMedicationStrengthMappings(from: defaults)
     }
 
     var morningReminderDate: Date {
@@ -130,6 +134,43 @@ final class AppSettings: ObservableObject {
         pendingWakeTime = nil
     }
 
+    func strengthMapping(for conceptIdentifier: String) -> MedicationStrengthMapping? {
+        medicationStrengthMappings.first { $0.conceptIdentifier == conceptIdentifier }
+    }
+
+    func upsertStrengthMapping(_ mapping: MedicationStrengthMapping) {
+        if let index = medicationStrengthMappings.firstIndex(where: { $0.conceptIdentifier == mapping.conceptIdentifier }) {
+            medicationStrengthMappings[index] = mapping
+        } else {
+            medicationStrengthMappings.append(mapping)
+        }
+    }
+
+    func ensureStrengthSuggestion(for record: MedicationRecord) {
+        if strengthMapping(for: record.conceptIdentifier) != nil { return }
+        if let suggestion = MedicationStrengthSuggestions.artigeSuggestion(
+            conceptIdentifier: record.conceptIdentifier,
+            displayName: record.displayName,
+            nickname: record.nickname
+        ) {
+            medicationStrengthMappings.append(suggestion)
+        }
+    }
+
+    private func saveMedicationStrengthMappings() {
+        if let data = try? JSONEncoder().encode(medicationStrengthMappings) {
+            defaults.set(data, forKey: Keys.medicationStrengthMappings)
+        }
+    }
+
+    private static func loadMedicationStrengthMappings(from defaults: UserDefaults) -> [MedicationStrengthMapping] {
+        guard let data = defaults.data(forKey: Keys.medicationStrengthMappings),
+              let decoded = try? JSONDecoder().decode([MedicationStrengthMapping].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
     private func date(hour: Int, minute: Int) -> Date {
         Calendar.current.date(from: DateComponents(hour: hour, minute: minute)) ?? Date()
     }
@@ -151,5 +192,6 @@ final class AppSettings: ObservableObject {
         static let healthAccessRequested = "healthAccessRequested"
         static let pendingBedtime = "pendingBedtime"
         static let pendingWakeTime = "pendingWakeTime"
+        static let medicationStrengthMappings = "medicationStrengthMappings"
     }
 }

@@ -45,6 +45,23 @@ final class TimeAndHealthMappingTests: XCTestCase {
         XCTAssertNotEqual(HealthKitMapping.unitString(.count()), "mg")
     }
 
+    func testArtigeSuggestionIsPrefillOnlyAndNotUniversalDefault() {
+        let suggestion = MedicationStrengthSuggestions.artigeSuggestion(
+            conceptIdentifier: "c1",
+            displayName: "Artige",
+            nickname: nil
+        )
+        XCTAssertEqual(suggestion?.suggestedLabel, "Artige 10 mg per tablet")
+        XCTAssertEqual(suggestion?.isConfirmed, false)
+        XCTAssertNil(
+            MedicationStrengthSuggestions.artigeSuggestion(
+                conceptIdentifier: "c2",
+                displayName: "Other medication",
+                nickname: nil
+            )
+        )
+    }
+
     func testStepsDistinguishMissingZeroAndPartial() {
         XCTAssertEqual(HealthKitMapping.stepAvailability(sum: nil, isToday: false), .missing)
         XCTAssertEqual(HealthKitMapping.stepAvailability(sum: 0, isToday: false), .zero)

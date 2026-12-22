@@ -6,12 +6,20 @@ struct ExportOptions {
     var startDate: Date?
     var endDate: Date?
     var timeZone: TimeZone
+    var strengthMappings: [MedicationStrengthMapping]
 
-    init(includeS: Bool = false, startDate: Date? = nil, endDate: Date? = nil, timeZone: TimeZone = .current) {
+    init(
+        includeS: Bool = false,
+        startDate: Date? = nil,
+        endDate: Date? = nil,
+        timeZone: TimeZone = .current,
+        strengthMappings: [MedicationStrengthMapping] = []
+    ) {
         self.includeS = includeS
         self.startDate = startDate
         self.endDate = endDate
         self.timeZone = timeZone
+        self.strengthMappings = strengthMappings
     }
 }
 
@@ -59,6 +67,21 @@ enum ExportService {
         let doses = try context.fetch(FetchDescriptor<MedicationDose>(sortBy: [SortDescriptor(\.occurredAt)]))
         let workouts = try context.fetch(FetchDescriptor<WorkoutRecord>(sortBy: [SortDescriptor(\.startedAt)]))
         let steps = try context.fetch(FetchDescriptor<DailySteps>(sortBy: [SortDescriptor(\.localDate)]))
+        let resting = try context.fetch(FetchDescriptor<DailyRestingHeartRate>(sortBy: [SortDescriptor(\.localDate)]))
+        let hrv = try context.fetch(FetchDescriptor<DailyHRV>(sortBy: [SortDescriptor(\.localDate)]))
+        let exercise = try context.fetch(FetchDescriptor<DailyExerciseMinutes>(sortBy: [SortDescriptor(\.localDate)]))
+        let bloodPressure = try context.fetch(FetchDescriptor<BloodPressureSample>(sortBy: [SortDescriptor(\.occurredAt)]))
+        let sleep = try context.fetch(FetchDescriptor<SleepAnalysisSample>(sortBy: [SortDescriptor(\.startedAt)]))
+
+        let mappingByConcept = Dictionary(uniqueKeysWithValues: options.strengthMappings.map { ($0.conceptIdentifier, $0) })
+
+        // HealthKit dose UUIDs are unique in storage; keep first occurrence only in export.
+        var seenDoseIDs = Set<String>()
+        let uniqueDoses = doses.filter { dose in
+            if seenDoseIDs.contains(dose.healthKitUUID) { return false }
+            seenDoseIDs.insert(dose.healthKitUUID)
+            return true
+        }
 
         return HealthLogExport(
             schemaVersion: TimeFormatting.schemaVersion,
@@ -68,9 +91,14 @@ enum ExportService {
             checkIns: checkIns.filter { inRange($0.occurredAt, options: options) }.map { exportCheckIn($0, includeS: options.includeS) },
             nightEvents: nights.filter { inRange($0.occurredAt, options: options) }.map(exportNight),
             daytimeEvents: days.filter { inRange($0.occurredAt, options: options) }.map(exportDay),
-            medicationDoses: doses.filter { inRange($0.occurredAt, options: options) }.map(exportDose),
+            medicationDoses: uniqueDoses.filter { inRange($0.occurredAt, options: options) }.map { exportDose($0, mapping: mappingByConcept[$0.conceptIdentifier]) },
             workouts: workouts.filter { inRange($0.startedAt, options: options) }.map(exportWorkout),
-            dailySteps: steps.filter { stepInRange($0.localDate, options: options) }.map(exportSteps)
+            dailySteps: steps.filter { dayInRange($0.localDate, options: options) }.map(exportSteps),
+            dailyRestingHeartRate: resting.filter { dayInRange($0.localDate, options: options) }.map(exportResting),
+            dailyHRV: hrv.filter { dayInRange($0.localDate, options: options) }.map(exportHRV),
+            dailyExerciseMinutes: exercise.filter { dayInRange($0.localDate, options: options) }.map(exportExercise),
+            bloodPressure: bloodPressure.filter { inRange($0.occurredAt, options: options) }.map(exportBloodPressure),
+            sleepAnalysis: sleep.filter { inRange($0.startedAt, options: options) }.map(exportSleep)
         )
     }
 
@@ -98,6 +126,9 @@ enum ExportService {
             physicalFatigue: scale(checkIn.physicalFatigue, name: "physicalFatigue"),
             mood: scale(checkIn.mood, name: "mood"),
             workStress: checkIn.kind == .evening ? workStressExport(checkIn.workStress) : nil,
+            personalProjectIntensity: checkIn.kind == .evening ? (checkIn.personalProjectIntensity?.rawValue ?? PersonalProjectIntensity.notRecorded.rawValue) : nil,
+            adhdMedicationBenefit: checkIn.kind == .evening ? adhdBenefitExport(checkIn.adhdMedicationBenefit) : nil,
+            alcohol: checkIn.kind == .evening ? alcoholExport(checkIn) : nil,
             eveningNote: emptyToNil(checkIn.eveningNote),
             suggestedBedtime: checkIn.suggestedBedtime.map { stamp($0, timeZone: checkIn.timeZoneIdentifier) },
             s: nil
@@ -141,8 +172,21 @@ enum ExportService {
         )
     }
 
-    private static func exportDose(_ dose: MedicationDose) -> MedicationDoseExport {
-        MedicationDoseExport(
+    static func exportDose(_ dose: MedicationDose, mapping: MedicationStrengthMapping?) -> MedicationDoseExport {
+        let displayName = dose.medicationDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nickname = dose.medicationNickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let legacy = dose.medicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeDisplay = MedicationNaming.isGenericPlaceholder(displayName) ? (MedicationNaming.isGenericPlaceholder(legacy) ? "" : legacy) : displayName
+        let safeNickname = (nickname?.isEmpty == false) ? nickname : nil
+        let preferred = MedicationNaming.preferredLabel(displayName: safeDisplay, nickname: safeNickname)
+        let computed = MedicationStrengthSuggestions.computedMilligrams(
+            quantity: dose.doseQuantity,
+            unit: dose.unit,
+            status: dose.status,
+            mapping: mapping
+        )
+
+        return MedicationDoseExport(
             id: dose.healthKitUUID,
             occurredAt: stamp(dose.occurredAt, timeZone: dose.timeZoneIdentifier),
             scheduledAt: dose.scheduledAt.map { stamp($0, timeZone: dose.timeZoneIdentifier) },
@@ -150,13 +194,18 @@ enum ExportService {
             timeZone: dose.timeZoneIdentifier,
             utcOffsetSeconds: dose.utcOffsetSeconds,
             source: "HealthKit",
-            medicationName: dose.medicationName,
+            medicationName: preferred ?? safeDisplay,
+            medicationDisplayName: safeDisplay,
+            medicationNickname: safeNickname,
             conceptIdentifier: dose.conceptIdentifier,
             status: dose.statusRaw,
             healthKitStatus: dose.healthKitStatusRaw,
+            countsAsTaken: dose.status == .taken,
             doseQuantity: dose.doseQuantity,
             scheduledDoseQuantity: dose.scheduledDoseQuantity,
             unit: dose.unit,
+            computedDoseMilligrams: computed,
+            strengthMappingConfirmed: mapping?.isConfirmed == true,
             scheduleType: dose.scheduleType,
             sourceName: dose.sourceName
         )
@@ -173,7 +222,11 @@ enum ExportService {
             utcOffsetSeconds: workout.utcOffsetSeconds,
             source: "HealthKit",
             activityName: workout.activityName,
-            sourceName: workout.sourceName
+            sourceName: workout.sourceName,
+            averageHeartRateBPM: workout.averageHeartRateBPM,
+            maxHeartRateBPM: workout.maxHeartRateBPM,
+            heartRateAvailability: workout.heartRateAvailabilityRaw,
+            heartRateUnit: "count/min"
         )
     }
 
@@ -185,6 +238,75 @@ enum ExportService {
             source: steps.source,
             stepCount: steps.stepCount,
             availability: steps.availabilityRaw
+        )
+    }
+
+    private static func exportResting(_ row: DailyRestingHeartRate) -> DailyRestingHeartRateExport {
+        DailyRestingHeartRateExport(
+            localDate: row.localDate,
+            timeZone: row.timeZoneIdentifier,
+            utcOffsetSeconds: row.utcOffsetSeconds,
+            source: row.source,
+            sourceName: row.sourceName,
+            bpm: row.bpm,
+            unit: row.unit,
+            availability: row.availabilityRaw
+        )
+    }
+
+    private static func exportHRV(_ row: DailyHRV) -> DailyHRVExport {
+        DailyHRVExport(
+            localDate: row.localDate,
+            timeZone: row.timeZoneIdentifier,
+            utcOffsetSeconds: row.utcOffsetSeconds,
+            source: row.source,
+            sourceName: row.sourceName,
+            sdnnMilliseconds: row.sdnnMilliseconds,
+            unit: row.unit,
+            availability: row.availabilityRaw
+        )
+    }
+
+    private static func exportExercise(_ row: DailyExerciseMinutes) -> DailyExerciseMinutesExport {
+        DailyExerciseMinutesExport(
+            localDate: row.localDate,
+            timeZone: row.timeZoneIdentifier,
+            utcOffsetSeconds: row.utcOffsetSeconds,
+            source: row.source,
+            minutes: row.minutes,
+            unit: row.unit,
+            availability: row.availabilityRaw
+        )
+    }
+
+    private static func exportBloodPressure(_ row: BloodPressureSample) -> BloodPressureExport {
+        BloodPressureExport(
+            id: row.healthKitUUID,
+            occurredAt: stamp(row.occurredAt, timeZone: row.timeZoneIdentifier),
+            localDate: row.localDate,
+            timeZone: row.timeZoneIdentifier,
+            utcOffsetSeconds: row.utcOffsetSeconds,
+            source: row.source,
+            sourceName: row.sourceName,
+            systolicMMHg: row.systolicMMHg,
+            diastolicMMHg: row.diastolicMMHg,
+            unit: row.unit,
+            availability: row.availabilityRaw
+        )
+    }
+
+    private static func exportSleep(_ row: SleepAnalysisSample) -> SleepAnalysisExport {
+        SleepAnalysisExport(
+            id: row.healthKitUUID,
+            startedAt: stamp(row.startedAt, timeZone: row.timeZoneIdentifier),
+            endedAt: stamp(row.endedAt, timeZone: row.timeZoneIdentifier),
+            localDate: row.localDate,
+            timeZone: row.timeZoneIdentifier,
+            utcOffsetSeconds: row.utcOffsetSeconds,
+            source: row.source,
+            sourceName: row.sourceName,
+            value: row.valueRaw,
+            availability: row.availabilityRaw
         )
     }
 
@@ -211,6 +333,13 @@ enum ExportService {
             if let work = checkIn.workStress {
                 appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "workStress", value: work.status, unit: work.score.map(String.init) ?? "", source: checkIn.source)
             }
+            appendOptional(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "personalProjectIntensity", value: checkIn.personalProjectIntensity, source: checkIn.source)
+            if let benefit = checkIn.adhdMedicationBenefit {
+                appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "adhdMedicationBenefit", value: benefit.status, unit: benefit.score.map(String.init) ?? "", source: checkIn.source)
+            }
+            if let alcohol = checkIn.alcohol {
+                appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "alcohol", value: alcohol.status, unit: alcohol.standardDrinks.map { String($0) } ?? "", source: checkIn.source)
+            }
             if payload.includeS, let s = checkIn.s {
                 appendCSV(&rows, type: "checkIn.\(checkIn.kind)", id: checkIn.id, localDate: checkIn.localDate, occurredAt: checkIn.occurredAt, timeZone: checkIn.timeZone, field: "S", value: s, unit: "", source: checkIn.source)
             }
@@ -226,17 +355,45 @@ enum ExportService {
         }
         for dose in payload.medicationDoses {
             appendCSV(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "status", value: dose.status, unit: dose.unit, source: dose.source)
+            appendCSV(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "countsAsTaken", value: dose.countsAsTaken ? "true" : "false", unit: "", source: dose.source)
             appendOptional(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "doseQuantity", value: dose.doseQuantity.map { String($0) }, unit: dose.unit, source: dose.source)
-            appendCSV(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "medicationName", value: dose.medicationName, unit: "", source: dose.source)
+            appendOptional(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "computedDoseMilligrams", value: dose.computedDoseMilligrams.map { String($0) }, unit: "mg", source: dose.source)
+            appendCSV(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "medicationDisplayName", value: dose.medicationDisplayName, unit: "", source: dose.source)
+            appendOptional(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "medicationNickname", value: dose.medicationNickname, source: dose.source)
             appendOptional(&rows, type: "medicationDose", id: dose.id, localDate: dose.localDate, occurredAt: dose.occurredAt, timeZone: dose.timeZone, field: "scheduledAt", value: dose.scheduledAt, source: dose.source)
         }
         for workout in payload.workouts {
             appendCSV(&rows, type: "workout", id: workout.id, localDate: workout.localDate, occurredAt: workout.startedAt, timeZone: workout.timeZone, field: "activityName", value: workout.activityName, unit: "", source: workout.source)
             appendCSV(&rows, type: "workout", id: workout.id, localDate: workout.localDate, occurredAt: workout.startedAt, timeZone: workout.timeZone, field: "durationSeconds", value: String(workout.durationSeconds), unit: "s", source: workout.source)
+            appendOptional(&rows, type: "workout", id: workout.id, localDate: workout.localDate, occurredAt: workout.startedAt, timeZone: workout.timeZone, field: "averageHeartRateBPM", value: workout.averageHeartRateBPM.map { String($0) }, unit: workout.heartRateUnit, source: workout.source)
+            appendOptional(&rows, type: "workout", id: workout.id, localDate: workout.localDate, occurredAt: workout.startedAt, timeZone: workout.timeZone, field: "maxHeartRateBPM", value: workout.maxHeartRateBPM.map { String($0) }, unit: workout.heartRateUnit, source: workout.source)
+            appendCSV(&rows, type: "workout", id: workout.id, localDate: workout.localDate, occurredAt: workout.startedAt, timeZone: workout.timeZone, field: "heartRateAvailability", value: workout.heartRateAvailability, unit: "", source: workout.source)
         }
         for steps in payload.dailySteps {
             appendCSV(&rows, type: "dailySteps", id: steps.localDate, localDate: steps.localDate, occurredAt: steps.localDate, timeZone: steps.timeZone, field: "availability", value: steps.availability, unit: "", source: steps.source)
             appendOptional(&rows, type: "dailySteps", id: steps.localDate, localDate: steps.localDate, occurredAt: steps.localDate, timeZone: steps.timeZone, field: "stepCount", value: steps.stepCount.map { String($0) }, unit: "count", source: steps.source)
+        }
+        for row in payload.dailyRestingHeartRate {
+            appendCSV(&rows, type: "dailyRestingHeartRate", id: row.localDate, localDate: row.localDate, occurredAt: row.localDate, timeZone: row.timeZone, field: "availability", value: row.availability, unit: "", source: row.source)
+            appendOptional(&rows, type: "dailyRestingHeartRate", id: row.localDate, localDate: row.localDate, occurredAt: row.localDate, timeZone: row.timeZone, field: "bpm", value: row.bpm.map { String($0) }, unit: row.unit, source: row.source)
+        }
+        for row in payload.dailyHRV {
+            appendCSV(&rows, type: "dailyHRV", id: row.localDate, localDate: row.localDate, occurredAt: row.localDate, timeZone: row.timeZone, field: "availability", value: row.availability, unit: "", source: row.source)
+            appendOptional(&rows, type: "dailyHRV", id: row.localDate, localDate: row.localDate, occurredAt: row.localDate, timeZone: row.timeZone, field: "sdnnMilliseconds", value: row.sdnnMilliseconds.map { String($0) }, unit: row.unit, source: row.source)
+        }
+        for row in payload.dailyExerciseMinutes {
+            appendCSV(&rows, type: "dailyExerciseMinutes", id: row.localDate, localDate: row.localDate, occurredAt: row.localDate, timeZone: row.timeZone, field: "availability", value: row.availability, unit: "", source: row.source)
+            appendOptional(&rows, type: "dailyExerciseMinutes", id: row.localDate, localDate: row.localDate, occurredAt: row.localDate, timeZone: row.timeZone, field: "minutes", value: row.minutes.map { String($0) }, unit: row.unit, source: row.source)
+        }
+        for row in payload.bloodPressure {
+            appendCSV(&rows, type: "bloodPressure", id: row.id, localDate: row.localDate, occurredAt: row.occurredAt, timeZone: row.timeZone, field: "availability", value: row.availability, unit: "", source: row.source)
+            appendOptional(&rows, type: "bloodPressure", id: row.id, localDate: row.localDate, occurredAt: row.occurredAt, timeZone: row.timeZone, field: "systolicMMHg", value: row.systolicMMHg.map { String($0) }, unit: row.unit, source: row.source)
+            appendOptional(&rows, type: "bloodPressure", id: row.id, localDate: row.localDate, occurredAt: row.occurredAt, timeZone: row.timeZone, field: "diastolicMMHg", value: row.diastolicMMHg.map { String($0) }, unit: row.unit, source: row.source)
+        }
+        for row in payload.sleepAnalysis {
+            appendCSV(&rows, type: "sleepAnalysis", id: row.id, localDate: row.localDate, occurredAt: row.startedAt, timeZone: row.timeZone, field: "value", value: row.value, unit: "", source: row.source)
+            appendCSV(&rows, type: "sleepAnalysis", id: row.id, localDate: row.localDate, occurredAt: row.startedAt, timeZone: row.timeZone, field: "endedAt", value: row.endedAt, unit: "", source: row.source)
+            appendCSV(&rows, type: "sleepAnalysis", id: row.id, localDate: row.localDate, occurredAt: row.startedAt, timeZone: row.timeZone, field: "availability", value: row.availability, unit: "", source: row.source)
         }
         return rows.joined(separator: "\n").data(using: .utf8) ?? Foundation.Data()
     }
@@ -293,7 +450,12 @@ enum ExportService {
             "daytimeEvents": payload.daytimeEvents.map(jsonObject(from:)),
             "medicationDoses": payload.medicationDoses.map(jsonObject(from:)),
             "workouts": payload.workouts.map(jsonObject(from:)),
-            "dailySteps": payload.dailySteps.map(jsonObject(from:))
+            "dailySteps": payload.dailySteps.map(jsonObject(from:)),
+            "dailyRestingHeartRate": payload.dailyRestingHeartRate.map(jsonObject(from:)),
+            "dailyHRV": payload.dailyHRV.map(jsonObject(from:)),
+            "dailyExerciseMinutes": payload.dailyExerciseMinutes.map(jsonObject(from:)),
+            "bloodPressure": payload.bloodPressure.map(jsonObject(from:)),
+            "sleepAnalysis": payload.sleepAnalysis.map(jsonObject(from:))
         ]
     }
 
@@ -321,6 +483,9 @@ enum ExportService {
             "physicalFatigue": jsonValue(checkIn.physicalFatigue),
             "mood": jsonValue(checkIn.mood),
             "workStress": jsonValue(checkIn.workStress),
+            "personalProjectIntensity": jsonValue(checkIn.personalProjectIntensity),
+            "adhdMedicationBenefit": jsonValue(checkIn.adhdMedicationBenefit),
+            "alcohol": jsonValue(checkIn.alcohol),
             "eveningNote": jsonValue(checkIn.eveningNote),
             "suggestedBedtime": jsonValue(checkIn.suggestedBedtime)
         ]
@@ -373,12 +538,17 @@ enum ExportService {
             "utcOffsetSeconds": dose.utcOffsetSeconds,
             "source": dose.source,
             "medicationName": dose.medicationName,
+            "medicationDisplayName": dose.medicationDisplayName,
+            "medicationNickname": jsonValue(dose.medicationNickname),
             "conceptIdentifier": dose.conceptIdentifier,
             "status": dose.status,
             "healthKitStatus": dose.healthKitStatus,
+            "countsAsTaken": dose.countsAsTaken,
             "doseQuantity": jsonValue(dose.doseQuantity),
             "scheduledDoseQuantity": jsonValue(dose.scheduledDoseQuantity),
             "unit": dose.unit,
+            "computedDoseMilligrams": jsonValue(dose.computedDoseMilligrams),
+            "strengthMappingConfirmed": dose.strengthMappingConfirmed,
             "scheduleType": dose.scheduleType,
             "sourceName": jsonValue(dose.sourceName)
         ]
@@ -395,7 +565,11 @@ enum ExportService {
             "utcOffsetSeconds": workout.utcOffsetSeconds,
             "source": workout.source,
             "activityName": workout.activityName,
-            "sourceName": jsonValue(workout.sourceName)
+            "sourceName": jsonValue(workout.sourceName),
+            "averageHeartRateBPM": jsonValue(workout.averageHeartRateBPM),
+            "maxHeartRateBPM": jsonValue(workout.maxHeartRateBPM),
+            "heartRateAvailability": workout.heartRateAvailability,
+            "heartRateUnit": workout.heartRateUnit
         ]
     }
 
@@ -407,6 +581,75 @@ enum ExportService {
             "source": steps.source,
             "stepCount": jsonValue(steps.stepCount),
             "availability": steps.availability
+        ]
+    }
+
+    private static func jsonObject(from row: DailyRestingHeartRateExport) -> [String: Any] {
+        [
+            "localDate": row.localDate,
+            "timeZone": row.timeZone,
+            "utcOffsetSeconds": row.utcOffsetSeconds,
+            "source": row.source,
+            "sourceName": jsonValue(row.sourceName),
+            "bpm": jsonValue(row.bpm),
+            "unit": row.unit,
+            "availability": row.availability
+        ]
+    }
+
+    private static func jsonObject(from row: DailyHRVExport) -> [String: Any] {
+        [
+            "localDate": row.localDate,
+            "timeZone": row.timeZone,
+            "utcOffsetSeconds": row.utcOffsetSeconds,
+            "source": row.source,
+            "sourceName": jsonValue(row.sourceName),
+            "sdnnMilliseconds": jsonValue(row.sdnnMilliseconds),
+            "unit": row.unit,
+            "availability": row.availability
+        ]
+    }
+
+    private static func jsonObject(from row: DailyExerciseMinutesExport) -> [String: Any] {
+        [
+            "localDate": row.localDate,
+            "timeZone": row.timeZone,
+            "utcOffsetSeconds": row.utcOffsetSeconds,
+            "source": row.source,
+            "minutes": jsonValue(row.minutes),
+            "unit": row.unit,
+            "availability": row.availability
+        ]
+    }
+
+    private static func jsonObject(from row: BloodPressureExport) -> [String: Any] {
+        [
+            "id": row.id,
+            "occurredAt": row.occurredAt,
+            "localDate": row.localDate,
+            "timeZone": row.timeZone,
+            "utcOffsetSeconds": row.utcOffsetSeconds,
+            "source": row.source,
+            "sourceName": jsonValue(row.sourceName),
+            "systolicMMHg": jsonValue(row.systolicMMHg),
+            "diastolicMMHg": jsonValue(row.diastolicMMHg),
+            "unit": row.unit,
+            "availability": row.availability
+        ]
+    }
+
+    private static func jsonObject(from row: SleepAnalysisExport) -> [String: Any] {
+        [
+            "id": row.id,
+            "startedAt": row.startedAt,
+            "endedAt": row.endedAt,
+            "localDate": row.localDate,
+            "timeZone": row.timeZone,
+            "utcOffsetSeconds": row.utcOffsetSeconds,
+            "source": row.source,
+            "sourceName": jsonValue(row.sourceName),
+            "value": row.value,
+            "availability": row.availability
         ]
     }
 
@@ -430,6 +673,21 @@ enum ExportService {
             "score": jsonValue(value.score)
         ]
     }
+    private static func jsonValue(_ value: ADHDBenefitExport?) -> Any {
+        guard let value else { return NSNull() }
+        return [
+            "status": value.status,
+            "score": jsonValue(value.score)
+        ]
+    }
+    private static func jsonValue(_ value: AlcoholExport?) -> Any {
+        guard let value else { return NSNull() }
+        return [
+            "status": value.status,
+            "standardDrinks": jsonValue(value.standardDrinks),
+            "unit": value.unit
+        ]
+    }
 
     static func csvEscape(_ value: String) -> String {
         if value.contains(",") || value.contains("\"") || value.contains("\n") {
@@ -444,7 +702,7 @@ enum ExportService {
         return true
     }
 
-    private static func stepInRange(_ localDate: String, options: ExportOptions) -> Bool {
+    private static func dayInRange(_ localDate: String, options: ExportOptions) -> Bool {
         if options.startDate == nil && options.endDate == nil { return true }
         let formatter = DateFormatter()
         formatter.calendar = TimeFormatting.calendar(timeZone: options.timeZone)
@@ -471,6 +729,23 @@ enum ExportService {
         return WorkStressExport(status: value.rawValue, score: value.numericScore)
     }
 
+    private static func adhdBenefitExport(_ value: ADHDMedicationBenefit?) -> ADHDBenefitExport {
+        let resolved = value ?? .notRecorded
+        return ADHDBenefitExport(status: resolved.rawValue, score: resolved.numericScore)
+    }
+
+    private static func alcoholExport(_ checkIn: CheckIn) -> AlcoholExport {
+        let status = checkIn.alcoholStatus ?? .notRecorded
+        if status == .notRecorded {
+            return AlcoholExport(status: AlcoholStatus.notRecorded.rawValue, standardDrinks: nil, unit: "Australian standard drinks")
+        }
+        return AlcoholExport(
+            status: AlcoholStatus.recorded.rawValue,
+            standardDrinks: checkIn.alcoholStandardDrinks,
+            unit: "Australian standard drinks"
+        )
+    }
+
     private static func emptyToNil(_ value: String?) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -489,6 +764,11 @@ struct HealthLogExport: Codable, Equatable {
     var medicationDoses: [MedicationDoseExport]
     var workouts: [WorkoutExport]
     var dailySteps: [DailyStepsExport]
+    var dailyRestingHeartRate: [DailyRestingHeartRateExport] = []
+    var dailyHRV: [DailyHRVExport] = []
+    var dailyExerciseMinutes: [DailyExerciseMinutesExport] = []
+    var bloodPressure: [BloodPressureExport] = []
+    var sleepAnalysis: [SleepAnalysisExport] = []
 }
 
 struct CheckInExport: Codable, Equatable {
@@ -514,6 +794,9 @@ struct CheckInExport: Codable, Equatable {
     var physicalFatigue: ScaleExport?
     var mood: ScaleExport?
     var workStress: WorkStressExport?
+    var personalProjectIntensity: String?
+    var adhdMedicationBenefit: ADHDBenefitExport?
+    var alcohol: AlcoholExport?
     var eveningNote: String?
     var suggestedBedtime: String?
     var s: String?
@@ -530,6 +813,17 @@ struct ScaleExport: Codable, Equatable {
 struct WorkStressExport: Codable, Equatable {
     var status: String
     var score: Int?
+}
+
+struct ADHDBenefitExport: Codable, Equatable {
+    var status: String
+    var score: Int?
+}
+
+struct AlcoholExport: Codable, Equatable {
+    var status: String
+    var standardDrinks: Double?
+    var unit: String
 }
 
 struct NightEventExport: Codable, Equatable {
@@ -570,12 +864,17 @@ struct MedicationDoseExport: Codable, Equatable {
     var utcOffsetSeconds: Int
     var source: String
     var medicationName: String
+    var medicationDisplayName: String
+    var medicationNickname: String?
     var conceptIdentifier: String
     var status: String
     var healthKitStatus: String
+    var countsAsTaken: Bool
     var doseQuantity: Double?
     var scheduledDoseQuantity: Double?
     var unit: String
+    var computedDoseMilligrams: Double?
+    var strengthMappingConfirmed: Bool
     var scheduleType: String
     var sourceName: String?
 }
@@ -591,6 +890,10 @@ struct WorkoutExport: Codable, Equatable {
     var source: String
     var activityName: String
     var sourceName: String?
+    var averageHeartRateBPM: Double?
+    var maxHeartRateBPM: Double?
+    var heartRateAvailability: String
+    var heartRateUnit: String
 }
 
 struct DailyStepsExport: Codable, Equatable {
@@ -599,6 +902,65 @@ struct DailyStepsExport: Codable, Equatable {
     var utcOffsetSeconds: Int
     var source: String
     var stepCount: Double?
+    var availability: String
+}
+
+struct DailyRestingHeartRateExport: Codable, Equatable {
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var sourceName: String?
+    var bpm: Double?
+    var unit: String
+    var availability: String
+}
+
+struct DailyHRVExport: Codable, Equatable {
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var sourceName: String?
+    var sdnnMilliseconds: Double?
+    var unit: String
+    var availability: String
+}
+
+struct DailyExerciseMinutesExport: Codable, Equatable {
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var minutes: Double?
+    var unit: String
+    var availability: String
+}
+
+struct BloodPressureExport: Codable, Equatable {
+    var id: String
+    var occurredAt: String
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var sourceName: String?
+    var systolicMMHg: Double?
+    var diastolicMMHg: Double?
+    var unit: String
+    var availability: String
+}
+
+struct SleepAnalysisExport: Codable, Equatable {
+    var id: String
+    var startedAt: String
+    var endedAt: String
+    var localDate: String
+    var timeZone: String
+    var utcOffsetSeconds: Int
+    var source: String
+    var sourceName: String?
+    var value: String
     var availability: String
 }
 

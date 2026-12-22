@@ -15,6 +15,10 @@ struct EveningCheckInView: View {
     @State private var fatigue: Int?
     @State private var mood: Int?
     @State private var workStress: WorkStressValue = .notRecorded
+    @State private var projectIntensity: PersonalProjectIntensity = .notRecorded
+    @State private var adhdBenefit: ADHDMedicationBenefit = .notRecorded
+    @State private var alcoholNotRecorded = true
+    @State private var alcoholDrinks: Double = 0
     @State private var sStatus: OptionalYesNo = .notRecorded
     @State private var note = ""
     @State private var loaded = false
@@ -34,6 +38,66 @@ struct EveningCheckInView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 workStressRow
+            }
+
+            Section("Personal project intensity") {
+                Text("Optional. One tap. Separate from work stress.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                FlexibleChipList(
+                    options: PersonalProjectIntensity.allCases.filter { $0 != .notRecorded }.map { ($0.label, $0) },
+                    selection: $projectIntensity
+                )
+                ChipToggle(title: PersonalProjectIntensity.notRecorded.label, selected: projectIntensity == .notRecorded) {
+                    projectIntensity = .notRecorded
+                }
+            }
+
+            Section("Perceived ADHD medication benefit") {
+                Text("Optional. 1–5, or Not taken / Unable to assess.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    ForEach([ADHDMedicationBenefit.one, .two, .three, .four, .five]) { value in
+                        ChipToggle(title: value.label, selected: adhdBenefit == value) {
+                            adhdBenefit = value
+                        }
+                    }
+                }
+                HStack {
+                    ChipToggle(title: ADHDMedicationBenefit.notTaken.label, selected: adhdBenefit == .notTaken) {
+                        adhdBenefit = .notTaken
+                    }
+                    ChipToggle(title: ADHDMedicationBenefit.unableToAssess.label, selected: adhdBenefit == .unableToAssess) {
+                        adhdBenefit = .unableToAssess
+                    }
+                    ChipToggle(title: ADHDMedicationBenefit.notRecorded.label, selected: adhdBenefit == .notRecorded) {
+                        adhdBenefit = .notRecorded
+                    }
+                }
+            }
+
+            Section("Alcohol") {
+                Text("Optional. Australian standard drinks, or Not recorded.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                ChipToggle(title: "Not recorded", selected: alcoholNotRecorded) {
+                    alcoholNotRecorded = true
+                }
+                if !alcoholNotRecorded {
+                    Stepper(
+                        value: $alcoholDrinks,
+                        in: 0...20,
+                        step: 0.5
+                    ) {
+                        Text(alcoholDrinks == 1 ? "1 standard drink" : "\(formatDrinks(alcoholDrinks)) standard drinks")
+                    }
+                } else {
+                    Button("Record standard drinks") {
+                        alcoholNotRecorded = false
+                        alcoholDrinks = 0
+                    }
+                }
             }
 
             if settings.showSField {
@@ -88,6 +152,13 @@ struct EveningCheckInView: View {
         }
     }
 
+    private func formatDrinks(_ value: Double) -> String {
+        if value.rounded() == value {
+            return String(Int(value))
+        }
+        return String(format: "%.1f", value)
+    }
+
     private func load() {
         guard !loaded else { return }
         loaded = true
@@ -98,6 +169,14 @@ struct EveningCheckInView: View {
         fatigue = existing.physicalFatigue
         mood = existing.mood
         workStress = existing.workStress ?? .notRecorded
+        projectIntensity = existing.personalProjectIntensity ?? .notRecorded
+        adhdBenefit = existing.adhdMedicationBenefit ?? .notRecorded
+        if existing.alcoholStatus == .recorded {
+            alcoholNotRecorded = false
+            alcoholDrinks = existing.alcoholStandardDrinks ?? 0
+        } else {
+            alcoholNotRecorded = true
+        }
         sStatus = existing.sStatus ?? .notRecorded
         note = existing.eveningNote ?? ""
     }
@@ -117,6 +196,15 @@ struct EveningCheckInView: View {
         record.physicalFatigue = fatigue
         record.mood = mood
         record.workStress = workStress
+        record.personalProjectIntensity = projectIntensity
+        record.adhdMedicationBenefit = adhdBenefit
+        if alcoholNotRecorded {
+            record.alcoholStatus = .notRecorded
+            record.alcoholStandardDrinks = nil
+        } else {
+            record.alcoholStatus = .recorded
+            record.alcoholStandardDrinks = alcoholDrinks
+        }
         if settings.showSField {
             record.sStatus = sStatus
         }
@@ -132,5 +220,20 @@ struct EveningCheckInView: View {
         modelContext.delete(existing)
         try? modelContext.save()
         dismiss()
+    }
+}
+
+private struct FlexibleChipList<Value: Hashable>: View {
+    let options: [(String, Value)]
+    @Binding var selection: Value
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                ChipToggle(title: option.0, selected: selection == option.1) {
+                    selection = option.1
+                }
+            }
+        }
     }
 }
