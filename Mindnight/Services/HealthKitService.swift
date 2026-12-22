@@ -14,6 +14,7 @@ final class HealthKitService: ObservableObject {
     let store = HKHealthStore()
 
     private var medicationAccessWaiters: [CheckedContinuation<Void, Never>] = []
+    private var medicationAccessGeneration = 0
 
     var isAvailable: Bool {
         HKHealthStore.isHealthDataAvailable()
@@ -31,46 +32,45 @@ final class HealthKitService: ObservableObject {
         guard isAvailable else {
             throw HealthKitServiceError.unavailable
         }
-        // Request each authorizable type on its own so one Swift-level failure cannot block the rest.
-        // Correlation types are excluded; including them aborts before Swift can catch.
-        var lastError: Error?
-        for type in HealthKitMapping.authorizableReadTypes where HealthKitMapping.isAuthorizableReadType(type) {
-            do {
-                try await store.requestAuthorization(toShare: [], read: [type])
-            } catch {
-                lastError = error
-            }
-        }
-        if let lastError {
-            throw lastError
-        }
+        // One request for all safe types. Never include HKCorrelationType — that aborts the process.
+        let types = HealthKitMapping.authorizableReadTypes.filter(HealthKitMapping.isAuthorizableReadType)
+        try await store.requestAuthorization(toShare: [], read: Set(types))
     }
 
     func beginMedicationAccessRequest() async {
+        // Bound the wait so Settings can never hang forever if the system sheet
+        // does not call back (common when HealthKitUI fails to present).
+        medicationAccessGeneration += 1
+        let generation = medicationAccessGeneration
         await withCheckedContinuation { continuation in
             medicationAccessWaiters.append(continuation)
             NotificationCenter.default.post(name: .mindnightRequestMedicationAccess, object: nil)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard generation == self.medicationAccessGeneration else { return }
+                self.medicationAccessRequestFinished()
+            }
         }
     }
 
     func medicationAccessRequestFinished() {
         let waiters = medicationAccessWaiters
+        guard !waiters.isEmpty else { return }
         medicationAccessWaiters.removeAll()
         for waiter in waiters {
             waiter.resume()
         }
     }
 
+    /// Refresh HealthKit into SwiftData for export. Never blocks on the medications sheet —
+    /// that wait previously left Share/Export buttons looking pressed with no UI.
     func refreshBeforeExport(
         into context: ModelContext,
         days: Int,
         promptForMedicationsIfNeeded: Bool,
         settings: AppSettings
     ) async {
-        if promptForMedicationsIfNeeded, !settings.healthAccessRequested {
-            settings.healthAccessRequested = true
-            await beginMedicationAccessRequest()
-        }
+        _ = promptForMedicationsIfNeeded
         await importRecent(into: context, days: days, settings: settings)
     }
 

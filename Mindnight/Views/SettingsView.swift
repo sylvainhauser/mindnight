@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var exportRange: ExportRange = .all
     @State private var statusMessage: String?
     @State private var confirmDelete = false
+    @State private var isExporting = false
 
     var body: some View {
         Form {
@@ -89,6 +90,7 @@ struct SettingsView: View {
                 Button("Share JSON and CSV") {
                     shareManualExport()
                 }
+                .disabled(isExporting)
                 Text("A range-limited share does not replace a full folder export. JSON is primary; CSV is the companion.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -104,6 +106,7 @@ struct SettingsView: View {
                 Button("Export full log to folder") {
                     exportToFolder()
                 }
+                .disabled(isExporting)
                 if let last = settings.lastFolderExportAt {
                     Text("Last folder export: \(TimeFormatting.displayDateTime(last))")
                         .font(.footnote)
@@ -230,14 +233,19 @@ struct SettingsView: View {
     }
 
     private func shareManualExport() {
+        guard !isExporting else { return }
+        isExporting = true
+        statusMessage = "Preparing share…"
         Task { @MainActor in
-            await health.refreshBeforeExport(
-                into: modelContext,
-                days: settings.importHistoryDays,
-                promptForMedicationsIfNeeded: true,
-                settings: settings
-            )
+            defer { isExporting = false }
             do {
+                // Do not wait on the medications sheet here — that hung Share with no UI.
+                await health.refreshBeforeExport(
+                    into: modelContext,
+                    days: settings.importHistoryDays,
+                    promptForMedicationsIfNeeded: false,
+                    settings: settings
+                )
                 let range = exportRange.dates()
                 let options = ExportOptions(
                     includeS: settings.includeSInExport,
@@ -247,28 +255,53 @@ struct SettingsView: View {
                     strengthMappings: settings.medicationStrengthMappings
                 )
                 let package = try ExportService.build(from: modelContext, options: options)
-                shareItems = try ExportService.writeTemporaryFiles(package)
+                let files = try ExportService.writeTemporaryFiles(package)
+                guard !files.isEmpty else {
+                    statusMessage = "Export did not finish. No files were created."
+                    return
+                }
+                shareItems = files
                 settings.lastExportAt = Date()
+                statusMessage = nil
+                // Present after items are assigned so the activity controller is not empty.
+                showShare = false
+                await Task.yield()
                 showShare = true
             } catch {
-                statusMessage = "Export did not finish."
+                statusMessage = "Share failed. \(error.localizedDescription)"
+                showShare = false
             }
         }
     }
 
     private func exportToFolder() {
+        guard !isExporting else { return }
+        isExporting = true
+        statusMessage = "Preparing folder export…"
         Task { @MainActor in
-            await health.refreshBeforeExport(
-                into: modelContext,
-                days: settings.importHistoryDays,
-                promptForMedicationsIfNeeded: true,
-                settings: settings
-            )
+            defer { isExporting = false }
             do {
+                if settings.folderBookmark == nil {
+                    statusMessage = "Choose a folder first. Mindnight creates a Midnight folder there for exports."
+                    showFolderPicker = true
+                    return
+                }
+                await health.refreshBeforeExport(
+                    into: modelContext,
+                    days: settings.importHistoryDays,
+                    promptForMedicationsIfNeeded: false,
+                    settings: settings
+                )
                 try FolderExportService.exportFullLog(context: modelContext, settings: settings)
                 statusMessage = "Full log written to the chosen folder."
             } catch {
                 statusMessage = error.localizedDescription
+                switch error as? FolderExportError {
+                case .noFolder, .staleBookmark, .accessDenied:
+                    showFolderPicker = true
+                default:
+                    break
+                }
             }
         }
     }
