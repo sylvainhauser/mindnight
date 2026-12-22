@@ -25,16 +25,40 @@ final class HealthKitService: ObservableObject {
     /// with "Authorization to read the following types is disallowed".
     /// Blood pressure is authorised via systolic + diastolic quantity types, then queried as a correlation.
     var sampleReadTypes: Set<HKObjectType> {
-        HealthKitMapping.authorizableReadTypes
+        Self.allAuthorizableReadTypes
     }
+
+    /// Full read set for a single `requestAuthorization` call. Never request these one type at a time.
+    private static var allAuthorizableReadTypes: Set<HKObjectType> {
+        Set(HealthKitMapping.authorizableReadTypes.filter(HealthKitMapping.isAuthorizableReadType))
+    }
+
+    private var authorizationInFlight: Task<Void, Error>?
 
     func requestSampleAuthorization() async throws {
         guard isAvailable else {
             throw HealthKitServiceError.unavailable
         }
-        // One request for all safe types. Never include HKCorrelationType — that aborts the process.
-        let types = HealthKitMapping.authorizableReadTypes.filter(HealthKitMapping.isAuthorizableReadType)
-        try await store.requestAuthorization(toShare: [], read: Set(types))
+
+        if let authorizationInFlight {
+            try await authorizationInFlight.value
+            return
+        }
+
+        let task = Task { @MainActor in
+            let readTypes = Self.allAuthorizableReadTypes
+            // Single call with every authorizable read type. Do not loop one type per launch —
+            // that made the iPhone ask for heart rate, then another type on the next launch.
+            // Never include HKCorrelationType.
+            let status = try await store.statusForAuthorizationRequest(toShare: [], read: readTypes)
+            if status == .unnecessary {
+                return
+            }
+            try await store.requestAuthorization(toShare: [], read: readTypes)
+        }
+        authorizationInFlight = task
+        defer { authorizationInFlight = nil }
+        try await task.value
     }
 
     func beginMedicationAccessRequest() async {

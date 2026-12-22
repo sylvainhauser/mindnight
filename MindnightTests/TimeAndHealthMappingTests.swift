@@ -53,6 +53,14 @@ final class TimeAndHealthMappingTests: XCTestCase {
         XCTAssertTrue(types.contains(HKQuantityType(.bloodPressureDiastolic)))
     }
 
+    func testAuthorizableReadTypesAreRequestedAsOneCombinedSet() {
+        let types = HealthKitMapping.authorizableReadTypes.filter(HealthKitMapping.isAuthorizableReadType)
+        // Every launch must request this full set in one call — not one identifier per launch.
+        XCTAssertGreaterThanOrEqual(types.count, 8)
+        XCTAssertEqual(types.count, Set(types).count)
+        XCTAssertFalse(types.contains(where: { $0 is HKCorrelationType }))
+    }
+
     func testArtigeSuggestionIsPrefillOnlyAndNotUniversalDefault() {
         let suggestion = MedicationStrengthSuggestions.artigeSuggestion(
             conceptIdentifier: "c1",
